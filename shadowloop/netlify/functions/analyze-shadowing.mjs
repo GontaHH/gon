@@ -426,10 +426,18 @@ function evidence(ticket) {
 const COACH_RULES = `あなたはプロの英語シャドーイング・トレーナーです。日本人の社会人学習者の録音を、毎回ていねいに添削します。
 添削の方針:
 - 根拠のある指摘だけをする。文字起こし・突き合わせ結果・録音メモに表れていない問題をでっち上げない。
-- targetText は必ずお手本の英文に含まれる語句を、大文字小文字以外そのまま書き写す（2〜6語）。
+- targetText は必ずお手本の英文に含まれる語句を、大文字小文字以外そのまま書き写す（指摘の中心になる1〜3語に絞る）。
 - 日本語は丁寧で前向きに。抽象的な言葉（「もっと自然に」等）で終わらせず、口・舌・息・強弱・つなぎ方まで具体的に書く。
 - カタカナは「目安」として、英語らしい音の崩れ（連結・脱落など）を反映して書く（例: get it out → ゲリラウ）。
-- 改善ポイントは「次の1回で直せること」を優先して選ぶ。`;
+- 改善ポイントは「次の1回で直せること」を優先して選ぶ。
+- 前回の改善ポイントを今回直せていたら、それを GOOD に選び、comment の最後を「改善ポイントクリアです。」で結ぶ。
+
+comment（学習者に見せる添削文）の書き方:
+- 敬語でやわらかく、1〜2文。音の変化の名前（弱形・連結・フラップ・脱落・同化など）と、カタカナの目安を [ ] で示す。
+- GOOD の例: 「heの弱形、連結、フラップを捉え[ダリ]のように発話できていらっしゃいました。」「andの弱形を捉え[エン]のように忠実に再現できていらっしゃいます。」
+- IMPROVE の例: 「[ウdステッ]のように発話されていました。音源を正確に捉え[ウッツテッ]のように意識して発話してみましょう。」「[サウンディンg]のように発話されていました。g音の脱落を捉え[サウンディン]のように発話すると、より音源に忠実です。」
+- [ ] の中はカタカナだけで書く（英語のつづりや発音記号は入れない。母音のない子音だけは小文字の英字で示してよい 例: [ウdステッ]）。
+- IMPROVE は「録音で聞こえた音 → 目指す音」の順で書く。聞こえた音が分からなければ、目指す音と意識する点だけを書く。`;
 
 // ---------------------------------------------------------------- stage=feedback
 
@@ -462,6 +470,7 @@ const feedbackItem = {
     "targetText",
     "category",
     "label",
+    "comment",
     "observation",
     "action",
     "drill",
@@ -474,6 +483,11 @@ const feedbackItem = {
     label: {
       type: "string",
       description: "12字以内の見出し（例: 句内の連結）",
+    },
+    comment: {
+      type: "string",
+      description:
+        "学習者に見せる添削文（日本語・敬語・1〜2文・カタカナ目安を [ ] で示す）",
     },
     observation: {
       type: "string",
@@ -540,7 +554,7 @@ const FEEDBACK_SCHEMA = {
     coachComment: {
       type: "string",
       description:
-        "トレーナーからの講評。日本語3〜4文。今回の全体像→一番良かった点→次の1回で意識すること の順。前回からの変化があれば触れる。",
+        "トレーナーからの講評。日本語・敬語で温かく3〜4文。「本日も学習お疲れ様でした✨」のようなねぎらいで始め、今回の全体像（前回からの変化があれば必ず触れる）→励まし の順。絵文字は2〜3個まで（✨🎉😊など）。最後の「以下、〜の添削です。」は画面側で付けるので書かない。",
     },
     nextFocus: {
       type: "object",
@@ -803,39 +817,74 @@ export default async (req) => {
       500,
     );
   }
+  let form;
   try {
-    const form = await req.formData();
+    form = await req.formData();
+  } catch {
+    return json(
+      { error: { code: "bad_request", message: "送信内容を読み取れませんでした。", requestId } },
+      400,
+    );
+  }
+  // 応答の最初の1バイトまで30秒を超えると途中の経路で切られるため、
+  // 処理中は空白を少しずつ送り続け、最後に JSON を送る（先頭の空白は JSON として問題ない）。
+  return streamJson(runStage(form, requestId));
+};
+
+async function runStage(form, requestId) {
+  try {
     const stage = String(form.get("stage") ?? "");
-    if (stage === "audio") return json(await stageAudio(form));
+    if (stage === "audio") return await stageAudio(form);
     if (stage === "feedback")
-      return json(await stageFeedback(readTicket(form.get("ticket"))));
+      return await stageFeedback(readTicket(form.get("ticket")));
     if (stage === "sounds")
-      return json(await stageSounds(readTicket(form.get("ticket"))));
+      return await stageSounds(readTicket(form.get("ticket")));
     throw new ApiError(400, "unknown_stage", "解析の段階が正しくありません。");
   } catch (err) {
     if (err instanceof ApiError)
-      return json(
-        { error: { code: err.code, message: err.message, requestId } },
-        err.status,
-      );
+      return { error: { code: err.code, message: err.message, requestId } };
     console.error(`[${requestId}]`, err);
     const busy = err?.status === 429;
-    return json(
-      {
-        error: {
-          code: busy ? "ai_busy" : "ai_failed",
-          message: busy
-            ? "AIが混み合っています。1分ほど待って、同じ録音を再提出してください。"
-            : err?.name === "AbortError"
-              ? "AIの応答が時間内に返りませんでした。同じ録音を再提出してください。"
-              : "AI解析で問題が発生しました。同じ録音を再提出してください。",
-          requestId,
-        },
+    return {
+      error: {
+        code: busy ? "ai_busy" : "ai_failed",
+        message: busy
+          ? "AIが混み合っています。1分ほど待って、同じ録音を再提出してください。"
+          : err?.name === "AbortError"
+            ? "AIの応答が時間内に返りませんでした。同じ録音を再提出してください。"
+            : "AI解析で問題が発生しました。同じ録音を再提出してください。",
+        requestId,
       },
-      busy ? 503 : 502,
-    );
+    };
   }
-};
+}
+
+function streamJson(promise) {
+  const encoder = new TextEncoder();
+  let timer;
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(encoder.encode(" "));
+      timer = setInterval(() => controller.enqueue(encoder.encode(" ")), 5000);
+      promise.then((payload) => {
+        clearInterval(timer);
+        controller.enqueue(encoder.encode(JSON.stringify(payload)));
+        controller.close();
+      });
+    },
+    cancel() {
+      clearInterval(timer);
+    },
+  });
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
+}
 
 export const config = {
   path: "/api/analyze-shadowing",

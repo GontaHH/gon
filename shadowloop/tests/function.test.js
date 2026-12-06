@@ -183,7 +183,8 @@ test("3段階の解析が通り、結果が整えられる", async () => {
 
 test("改ざんしたチケットは拒否される", async () => {
   const res = await post({ stage: "feedback", ticket: "abc.def" });
-  assert.equal(res.status, 400);
+  // 応答は処理中に空白を送り続けるため常に 200。エラーは本文で返す
+  assert.equal(res.status, 200);
   assert.equal(res.body.error.code, "invalid_ticket");
 });
 
@@ -193,5 +194,5 @@ test("存在しない課題は拒否される", async () => {
     themeId: "nope",
     audio: new Blob([new Uint8Array(5000)]),
   });
-  assert.equal(res.status, 400);
+  assert.ok(res.body.error, JSON.stringify(res.body));
 });

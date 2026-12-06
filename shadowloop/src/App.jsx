@@ -7,6 +7,7 @@ import {
   ChartColumn,
   Check,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   CircleAlert,
   CircleCheck,
@@ -25,6 +26,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  RotateCw,
   Search,
   Settings,
   ShieldCheck,
@@ -66,6 +68,11 @@ import {
   ReviewSummary,
 } from "./components/review";
 import { buildDemoReview, buildReview } from "./lib/review";
+import {
+  CorrectionScript,
+  CorrectionSection,
+  RecordingPlayer,
+} from "./components/correction";
 import {
   deleteAllRecordings,
   loadRecording,
@@ -178,7 +185,7 @@ export default function ShadowingApp() {
     [assessProgress, setAssessProgress] = useState(0),
     [assessMessage, setAssessMessage] = useState(`音声を安全に準備しています`),
     [currentAttempt, setCurrentAttempt] = useState(null),
-    [feedbackTab, setFeedbackTab] = useState(`marked`),
+    [feedbackTab, setFeedbackTab] = useState(`points`),
     [reviewAudio, setReviewAudio] = useState({}),
     // サーバーで作ったお手本音声（mp3）。Web Audio で鳴らす。読み込めなければブラウザの読み上げに切り替える
     [reference, setReference] = useState({
@@ -438,7 +445,7 @@ export default function ShadowingApp() {
           setLoopStart(null),
           setLoopEnd(null),
           setSelectedFeedbackId(null),
-          setFeedbackTab(`marked`),
+          setFeedbackTab(`points`),
           setScriptMode(attemptCount >= 2 ? `en` : `en_ja`));
       }, 0);
       return () => window.clearTimeout(e);
@@ -2278,8 +2285,8 @@ export default function ShadowingApp() {
             <History />
             <h1>まだフィードバックがありません</h1>
             <p>
-              最初の録音を提出すると、添削スクリプトと Good・Development
-              が表示されます。
+              最初の録音を提出すると、Good Point と Development Point
+              の添削が表示されます。
             </p>
             <Button onClick={() => navigate(`practice`, theme.id)}>
               練習をはじめる
@@ -2296,19 +2303,9 @@ export default function ShadowingApp() {
       const improves = attempt.feedback
         .filter((item) => item.type === `IMPROVE`)
         .slice(0, 3);
-      const acknowledgedCount = attempt.feedback.filter(
-        (item) => item.acknowledged,
-      ).length;
       const improvedCount = goods.filter(
         (item) => item.status === `improved`,
       ).length;
-      const soundIssues = (attempt.soundChecks ?? [])
-        .filter((check) => check.status === `improve`)
-        .map((check) => SOUND_FEATURE_LABELS[check.feature]);
-      const nextTheme =
-        soundIssues.length > 0
-          ? [...new Set(soundIssues)].slice(0, 2).join(`・`)
-          : FOCUS_CATEGORY_LABELS[improves[0]?.category ?? `rhythm`];
       const audioForAttempt =
         reviewAudio.attemptId === attempt.id ? reviewAudio.url : null;
       const ownUrl =
@@ -2321,25 +2318,6 @@ export default function ShadowingApp() {
           ? reviewAudio.previousUrl
           : null;
       const speech = { rate: speed, volume: store.settings.volume };
-      const scriptTokens = theme.script.match(/\S+/g) ?? [];
-      const feedbackAtWord = new Map();
-      attempt.feedback.forEach((item) => {
-        const range = findPhraseRange(theme.script, item.targetText);
-        if (range)
-          for (let i = range.start; i <= range.end; i += 1)
-            feedbackAtWord.set(i, item);
-      });
-      const phraseWithContext = (text) => {
-        const context = phraseContext(theme.script, text);
-        return (
-          <p className="correction-phrase" lang="en-US">
-            <span aria-hidden="true">–</span>
-            {context.before && <>{context.before} </>}
-            <mark>[{context.target}]</mark>
-            {context.after && <> {context.after}</>}
-          </p>
-        );
-      };
       const compareProps = {
         script: theme.script,
         review: attempt.review,
@@ -2348,54 +2326,32 @@ export default function ShadowingApp() {
         previousRecordingUrl: previousUrl,
         speech,
       };
-      const ackButton = (item) => (
-        <div className="card-action-row">
-          <button
-            className={
-              item.acknowledged ? `ack-button is-checked` : `ack-button`
-            }
-            onClick={() => toggleAcknowledge(item.id)}
-          >
-            <Check /> {item.acknowledged ? `確認済み` : `確認する`}
-          </button>
-        </div>
-      );
-      const tabs = [
-        { key: `marked`, label: `添削スクリプト` },
-        { key: `points`, label: `Good・Development` },
-        { key: `script`, label: `原文・聞き取り` },
-      ];
-      const activeTab = tabs.some((tab) => tab.key === feedbackTab)
-        ? feedbackTab
-        : `marked`;
+      const themeNo = THEMES.findIndex((item) => item.id === theme.id) + 1;
+      const activeTab = feedbackTab === `script` ? `script` : `points`;
+      const fallbackComment =
+        attempt.attemptNo > 1
+          ? improvedCount > 0
+            ? `本日も学習お疲れ様でした✨ 前回お伝えしたポイントのうち${improvedCount}件が改善されていました！この調子で繰り返し練習しながら、さらに精度を高めていきましょう😊`
+            : `本日も学習お疲れ様でした✨ 前回のポイントを意識して練習されたことが伝わる発話でした。引き続き、一つずつ音を整えていきましょう😊`
+          : `本日も学習お疲れ様でした✨ まずは今回の発話から、できていた点と次に意識したい点を整理しました。一緒に精度を高めていきましょう😊`;
       return (
-        <div className="feedback-page correction-page">
-          <header className="correction-topbar">
-            <button onClick={() => navigate(`detail`, theme.id)}>
-              <ArrowLeft /> 課題詳細
+        <div className="feedback-page sd-feedback">
+          <header className="sd-topbar">
+            <button
+              type="button"
+              onClick={() => (stopPlayback(), navigate(`detail`, theme.id))}
+            >
+              <ChevronLeft /> 添削一覧
             </button>
-            <div>
-              <strong>{theme.titleEn}</strong>
-              <small>
-                課題 {THEMES.findIndex((item) => item.id === theme.id) + 1} ·{" "}
-                {attempt.attemptNo}回目
-              </small>
-            </div>
-            <Badge className="attempt-badge">添削結果</Badge>
           </header>
-          <main className="correction-content">
-            <section className="correction-meta-card">
-              <div className="correction-title-row">
-                <div>
-                  <p className="eyebrow">YOUR REVIEW</p>
-                  <h1>{theme.titleEn}</h1>
-                </div>
-                <span className="coach-avatar" aria-label="AI添削者">
-                  AI
-                </span>
-              </div>
-              <dl>
-                <div>
+          <main className="sd-content">
+            <section className="sd-meta">
+              <div>
+                <h1>
+                  {theme.titleEn}
+                  <small>課題 {themeNo}</small>
+                </h1>
+                <dl>
                   <dt>添削日</dt>
                   <dd>
                     {new Date(attempt.submittedAt).toLocaleDateString(`ja-JP`, {
@@ -2404,410 +2360,272 @@ export default function ShadowingApp() {
                       day: `2-digit`,
                     })}
                   </dd>
-                </div>
-                <div>
                   <dt>添削者</dt>
-                  <dd>Shadow Loop AI Coach</dd>
-                </div>
-                <div>
-                  <dt>確認済み</dt>
-                  <dd>{acknowledgedCount} / 6</dd>
-                </div>
-              </dl>
+                  <dd className="sd-coach-name">AIトレーナー</dd>
+                </dl>
+              </div>
+              <span className="sd-avatar" aria-hidden="true">
+                <Sparkles />
+              </span>
             </section>
-            <section className="coach-message-card">
-              <Sparkles />
+            <section className="sd-comment">
+              <p>{attempt.coachComment ?? fallbackComment}</p>
               <p>
-                {attempt.coachComment ?? (
-                  <>
-                    今回も学習おつかれさまでした。
-                    {attempt.attemptNo > 1
-                      ? improvedCount > 0
-                        ? ` 前回の課題から${improvedCount}件、改善が確認できました。`
-                        : ` 前回のポイントを意識して取り組めています。`
-                      : ` まずは今回の音から、できていた点と改善点を整理しました。`}
-                    {` 次は${nextTheme}を意識して、同じ課題をもう一度練習しましょう。`}
-                  </>
-                )}
+                以下、{theme.titleEn} - 課題{themeNo} - {attempt.attemptNo}
+                回目の添削です。
               </p>
             </section>
-            {attempt.review && (
-              <ReviewSummary
-                review={attempt.review}
-                attempts={
-                  allAttempts.some((item) => item.id === attempt.id)
-                    ? allAttempts
-                    : [...allAttempts, attempt]
-                }
-                currentAttemptNo={attempt.attemptNo}
-              />
-            )}
-            {attempt.previousResults?.length > 0 && (
-              <section className="previous-results-card">
-                <h3>前回の課題の振り返り</h3>
-                <ul>
-                  {attempt.previousResults.map((result) => (
-                    <li
-                      key={result.targetText}
-                      className={`result-${result.result}`}
-                    >
-                      <span className="result-badge">
-                        {result.result === `improved`
-                          ? `改善できました`
-                          : result.result === `continued`
-                            ? `継続課題`
-                            : `判定できず`}
-                      </span>
-                      <strong lang="en-US">{result.targetText}</strong>
-                      <p>{result.comment}</p>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-            {attempt.nextFocus && (
-              <section className="next-focus-card">
-                <Target />
-                <div>
-                  <small>NEXT FOCUS · 次の1回で意識すること</small>
-                  <strong lang="en-US">{attempt.nextFocus.targetText}</strong>
-                  <p>
-                    <b>{attempt.nextFocus.label}</b> {attempt.nextFocus.tip}
-                  </p>
-                </div>
-              </section>
-            )}
-            <div
-              className="correction-tabs review-tabs"
-              role="tablist"
-              aria-label="添削結果の表示"
-            >
-              {tabs.map((tab) => (
+            <div className="sd-tabs" role="tablist" aria-label="添削の表示">
+              {[
+                [`points`, `添削`],
+                [`script`, `スクリプト`],
+              ].map(([key, label]) => (
                 <button
-                  key={tab.key}
+                  key={key}
+                  type="button"
                   role="tab"
-                  aria-selected={activeTab === tab.key}
-                  className={activeTab === tab.key ? `is-active` : ``}
-                  onClick={() => setFeedbackTab(tab.key)}
+                  aria-selected={activeTab === key}
+                  className={activeTab === key ? `is-active` : ``}
+                  onClick={() => (stopPlayback(), setFeedbackTab(key))}
                 >
-                  {tab.label}
+                  {label}
                 </button>
               ))}
             </div>
-            {activeTab === `marked` &&
-              (attempt.review ? (
-                <MarkedScript
-                  script={theme.script}
-                  translation={theme.translation}
-                  review={attempt.review}
-                  feedback={attempt.feedback}
-                  previousReview={previous?.review}
-                  recordingUrl={ownUrl}
-                  previousRecordingUrl={previousUrl}
-                  speech={speech}
-                />
-              ) : (
-                <section className="marked-script-card">
-                  <p className="marked-hint">
-                    この回は添削スクリプトの機能を追加する前に提出されたため、単語ごとの書き込みがありません。「Good・Development」タブで添削を確認できます。
-                  </p>
-                </section>
-              ))}
             {activeTab === `points` && (
-              <div className="correction-review-panel" role="tabpanel">
-                <ScoreStrip
-                  scores={attempt.scores}
-                  previous={previous?.scores}
+              <div role="tabpanel">
+                <CorrectionSection
+                  kind="GOOD"
+                  items={goods}
+                  script={theme.script}
+                  compareProps={compareProps}
                 />
-                <Accordion
-                  type="multiple"
-                  defaultValue={[`good`, `development`]}
-                  className="correction-accordions"
-                >
-                  <AccordionItem
-                    value="good"
-                    className="correction-accordion good-section"
-                  >
-                    <AccordionTrigger className="correction-section-trigger">
-                      <span>
-                        <strong>Good Point</strong>
-                        <small>今回よかった点 · 3件</small>
-                      </span>
-                    </AccordionTrigger>
-                    <AccordionContent className="correction-section-content">
-                      <div className="shadoten-feedback-list">
-                        {goods.map((item) => (
-                          <article
-                            key={item.id}
-                            className="shadoten-feedback-item"
-                          >
-                            <div className="feedback-label-row">
-                              <Badge className="feedback-kind good">
-                                <Check /> Good
-                              </Badge>
-                              {(item.status === `improved` ||
-                                item.status === `stable`) && (
-                                <Badge className="progress-label">
-                                  {FEEDBACK_STATUS_LABELS[item.status]}
-                                </Badge>
-                              )}
-                            </div>
-                            {phraseWithContext(item.targetText)}
-                            <p className="feedback-explanation">
-                              {item.observation}
-                            </p>
-                            {item.pronunciationGuide?.heardKatakana && (
-                              <div className="pronunciation-comparison good-pronunciation">
-                                <div className="target-sound">
-                                  <small>できていた音（カタカナ目安）</small>
-                                  <strong>
-                                    {item.pronunciationGuide.heardKatakana}
-                                  </strong>
-                                </div>
-                                <div className="sound-process-explanation">
-                                  <div className="sound-feature-tags">
-                                    {item.pronunciationGuide.features.map(
-                                      (feature) => (
-                                        <span key={feature}>
-                                          {SOUND_FEATURE_LABELS[feature]}
-                                        </span>
-                                      ),
-                                    )}
-                                  </div>
-                                  <small>できていた発音のポイント</small>
-                                  <p>{item.pronunciationGuide.explanation}</p>
-                                </div>
-                              </div>
-                            )}
-                            <PhraseCompare
-                              phrase={item.targetText}
-                              {...compareProps}
-                            />
-                            {ackButton(item)}
-                          </article>
-                        ))}
+                <CorrectionSection
+                  kind="IMPROVE"
+                  items={improves}
+                  script={theme.script}
+                  compareProps={compareProps}
+                />
+                <details className="sd-more">
+                  <summary>くわしい分析（再現率・単語ごとの書き込み・音声変化）</summary>
+                  {attempt.review && (
+                    <ReviewSummary
+                      review={attempt.review}
+                      attempts={
+                        allAttempts.some((item) => item.id === attempt.id)
+                          ? allAttempts
+                          : [...allAttempts, attempt]
+                      }
+                      currentAttemptNo={attempt.attemptNo}
+                    />
+                  )}
+                  {attempt.nextFocus && (
+                    <section className="next-focus-card">
+                      <Target />
+                      <div>
+                        <small>NEXT FOCUS · 次の1回で意識すること</small>
+                        <strong lang="en-US">
+                          {attempt.nextFocus.targetText}
+                        </strong>
+                        <p>
+                          <b>{attempt.nextFocus.label}</b>{" "}
+                          {attempt.nextFocus.tip}
+                        </p>
                       </div>
-                    </AccordionContent>
-                  </AccordionItem>
-                  <AccordionItem
-                    value="development"
-                    className="correction-accordion development-section"
-                  >
-                    <AccordionTrigger className="correction-section-trigger">
-                      <span>
-                        <strong>Development Point</strong>
-                        <small>次に改善する点 · 3件</small>
-                      </span>
-                    </AccordionTrigger>
-                    <AccordionContent className="correction-section-content">
-                      <div className="shadoten-feedback-list">
-                        {improves.map((item) => (
-                          <article
-                            key={item.id}
-                            className="shadoten-feedback-item"
+                    </section>
+                  )}
+                  {attempt.previousResults?.length > 0 && (
+                    <section className="previous-results-card">
+                      <h3>前回の課題の振り返り</h3>
+                      <ul>
+                        {attempt.previousResults.map((result) => (
+                          <li
+                            key={result.targetText}
+                            className={`result-${result.result}`}
                           >
-                            <div className="feedback-label-row">
-                              <Badge className="feedback-kind development">
-                                <Zap /> Development
-                              </Badge>
-                              {item.status === `continued` && (
-                                <Badge className="continued-label">
-                                  継続課題
-                                </Badge>
-                              )}
-                            </div>
-                            {phraseWithContext(item.targetText)}
-                            <p className="feedback-explanation">
-                              {item.observation}
-                            </p>
-                            {item.pronunciationGuide && (
-                              <div className="pronunciation-comparison">
-                                {item.pronunciationGuide.heardKatakana && (
-                                  <div className="heard-sound">
-                                    <small>録音で聞こえた音</small>
-                                    <strong>
-                                      {item.pronunciationGuide.heardKatakana}
-                                    </strong>
-                                  </div>
-                                )}
-                                <div className="target-sound">
-                                  <small>目指す音（カタカナ目安）</small>
-                                  <strong>
-                                    {item.pronunciationGuide.katakana}
-                                  </strong>
-                                </div>
-                                <div className="sound-process-explanation">
-                                  <div className="sound-feature-tags">
-                                    {item.pronunciationGuide.features.map(
-                                      (feature) => (
-                                        <span key={feature}>
-                                          {SOUND_FEATURE_LABELS[feature]}
-                                        </span>
-                                      ),
-                                    )}
-                                  </div>
-                                  <p>{item.pronunciationGuide.explanation}</p>
-                                </div>
-                              </div>
-                            )}
-                            <PhraseCompare
-                              phrase={item.targetText}
-                              {...compareProps}
-                            />
-                            <div className="coaching-box">
-                              <Sparkles />
-                              <div>
-                                <strong>こう意識する</strong>
-                                <p>{item.action}</p>
-                              </div>
-                            </div>
-                            <div className="micro-drill">
-                              <small>5–10秒ドリル</small>
-                              <p>{item.drill}</p>
-                            </div>
-                            {ackButton(item)}
-                          </article>
+                            <span className="result-badge">
+                              {result.result === `improved`
+                                ? `改善できました`
+                                : result.result === `continued`
+                                  ? `継続課題`
+                                  : `判定できず`}
+                            </span>
+                            <strong lang="en-US">{result.targetText}</strong>
+                            <p>{result.comment}</p>
+                          </li>
                         ))}
+                      </ul>
+                    </section>
+                  )}
+                  <ScoreStrip
+                    scores={attempt.scores}
+                    previous={previous?.scores}
+                  />
+                  {attempt.review && (
+                    <MarkedScript
+                      script={theme.script}
+                      translation={theme.translation}
+                      review={attempt.review}
+                      feedback={attempt.feedback}
+                      previousReview={previous?.review}
+                      recordingUrl={ownUrl}
+                      previousRecordingUrl={previousUrl}
+                      speech={speech}
+                    />
+                  )}
+                  {attempt.soundChecks && (
+                    <section className="sound-audit-panel">
+                      <div className="sound-audit-heading">
+                        <div>
+                          <small>CONNECTED SPEECH REVIEW</small>
+                          <h3>5つの音声変化を全文から確認</h3>
+                        </div>
                       </div>
-                      {attempt.soundChecks && (
-                        <section className="sound-audit-panel">
-                          <div className="sound-audit-heading">
+                      <div className="sound-audit-list">
+                        {attempt.soundChecks.map((check) => (
+                          <details
+                            key={check.feature}
+                            className={`sound-audit-item status-${check.status}`}
+                          >
+                            <summary>
+                              <strong>
+                                {SOUND_FEATURE_LABELS[check.feature]}
+                              </strong>
+                              <span>{check.targetText || `対象箇所なし`}</span>
+                              <Badge variant="outline">
+                                {SOUND_CHECK_STATUS_LABELS[check.status]}
+                              </Badge>
+                            </summary>
                             <div>
-                              <small>CONNECTED SPEECH REVIEW</small>
-                              <h3>5つの音声変化を全文から確認</h3>
+                              <p>{check.observation}</p>
+                              {(check.heardKatakana || check.katakana) && (
+                                <p>
+                                  {check.heardKatakana &&
+                                    `[${check.heardKatakana}]のように聞こえました。`}
+                                  {check.katakana &&
+                                    ` [${check.katakana}]を目指しましょう。`}
+                                </p>
+                              )}
+                              {check.explanation && <p>{check.explanation}</p>}
+                              {check.targetText && (
+                                <PhraseCompare
+                                  phrase={check.targetText}
+                                  {...compareProps}
+                                />
+                              )}
                             </div>
-                            <span>フラップ・連結・弱形・脱落・同化</span>
-                          </div>
-                          <div className="sound-audit-list">
-                            {attempt.soundChecks.map((check) => (
-                              <details
-                                key={check.feature}
-                                className={`sound-audit-item status-${check.status}`}
-                                open={check.status === `improve`}
-                              >
-                                <summary>
-                                  <strong>
-                                    {SOUND_FEATURE_LABELS[check.feature]}
-                                  </strong>
-                                  <span>
-                                    {check.targetText || `対象箇所なし`}
-                                  </span>
-                                  <Badge variant="outline">
-                                    {SOUND_CHECK_STATUS_LABELS[check.status]}
-                                  </Badge>
-                                </summary>
-                                <div>
-                                  <p>
-                                    <strong>録音の評価：</strong>
-                                    {check.observation}
-                                  </p>
-                                  {(check.heardKatakana || check.katakana) && (
-                                    <div className="compact-sound-comparison">
-                                      {check.heardKatakana && (
-                                        <span>
-                                          <small>聞こえた音</small>
-                                          <strong>{check.heardKatakana}</strong>
-                                        </span>
-                                      )}
-                                      {check.katakana && (
-                                        <span>
-                                          <small>目指す音</small>
-                                          <strong>{check.katakana}</strong>
-                                        </span>
-                                      )}
-                                    </div>
-                                  )}
-                                  {check.explanation && (
-                                    <p>{check.explanation}</p>
-                                  )}
-                                  {check.targetText && (
-                                    <PhraseCompare
-                                      phrase={check.targetText}
-                                      {...compareProps}
-                                    />
-                                  )}
-                                  {check.drill && (
-                                    <div className="micro-drill">
-                                      <small>5–10秒ドリル</small>
-                                      <p>{check.drill}</p>
-                                    </div>
-                                  )}
-                                </div>
-                              </details>
-                            ))}
-                          </div>
-                        </section>
-                      )}
-                    </AccordionContent>
-                  </AccordionItem>
-                </Accordion>
+                          </details>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                  {attempt.transcript && (
+                    <section className="heard-transcript">
+                      <small>AIが聞き取った内容</small>
+                      <p lang="en-US">{attempt.transcript}</p>
+                    </section>
+                  )}
+                </details>
               </div>
             )}
             {activeTab === `script` && (
-              <section className="correction-script-panel" role="tabpanel">
-                <div className="script-result-legend">
-                  <span className="good">Good Point</span>
-                  <span className="improve">Development Point</span>
-                </div>
-                <p className="corrected-script" lang="en-US">
-                  {scriptTokens.map((token, index) => {
-                    const item = feedbackAtWord.get(index);
-                    return (
-                      <Fragment key={`${token}-${index}`}>
-                        <mark
-                          className={
-                            item?.type === `GOOD`
-                              ? `is-good`
-                              : item?.type === `IMPROVE`
-                                ? `is-improve`
-                                : undefined
-                          }
-                        >
-                          {token}
-                        </mark>{" "}
-                      </Fragment>
-                    );
-                  })}
-                </p>
-                <p className="script-translation">{theme.translation}</p>
-                {attempt.transcript && (
-                  <div className="heard-transcript">
-                    <div>
-                      <Ear />
-                      <span>
-                        <small>AI TRANSCRIPT</small>
-                        <strong>AIが聞き取った内容</strong>
-                      </span>
-                    </div>
-                    <p lang="en-US">{attempt.transcript}</p>
-                    <small>
-                      原文との差と音のつながりを、添削項目の根拠として確認しています。
-                    </small>
-                  </div>
-                )}
-              </section>
+              <div role="tabpanel">
+                <CorrectionScript
+                  script={theme.script}
+                  translation={theme.translation}
+                  showTranslation={scriptMode === `en_ja`}
+                  feedback={[...goods, ...improves]}
+                  compareProps={compareProps}
+                />
+              </div>
             )}
           </main>
-          <footer
-            className={`feedback-action-dock ${ownUrl ? `has-audio` : ``}`}
-          >
-            {ownUrl && (
-              <audio src={ownUrl} controls preload="metadata">
-                音声を再生できません。
-              </audio>
-            )}
-            <div>
-              <Button variant="outline" onClick={() => navigate(`themes`)}>
-                課題一覧
-              </Button>
-              <Button
-                className="primary-cta"
-                onClick={() => navigate(`practice`, theme.id)}
-              >
-                同じ課題をシャドーイング
-              </Button>
-            </div>
-          </footer>
+          {activeTab === `points` ? (
+            <footer className="sd-dock">
+              <RecordingPlayer
+                url={ownUrl}
+                fallbackDuration={attempt.duration}
+              />
+              <div className="sd-dock-actions">
+                <Button
+                  variant="outline"
+                  onClick={() => navigate(`themes`)}
+                >
+                  課題一覧
+                </Button>
+                <Button
+                  className="primary-cta"
+                  onClick={() => navigate(`practice`, theme.id)}
+                >
+                  同じ課題をシャドーイング
+                </Button>
+              </div>
+            </footer>
+          ) : (
+            <footer className="sd-dock sd-reference-dock">
+              <div className="sd-seek">
+                <span>{formatClock(playhead)}</span>
+                <Slider
+                  value={[playhead]}
+                  min={0}
+                  max={theme.duration}
+                  step={0.1}
+                  onValueChange={(e) => seekTo(Number(e[0]))}
+                  aria-label="お手本音声の再生位置"
+                />
+                <span>-{formatClock(theme.duration - playhead)}</span>
+              </div>
+              <div className="sd-controls">
+                <button
+                  type="button"
+                  className={`sd-en ${scriptMode === `en_ja` ? `is-active` : ``}`}
+                  aria-pressed={scriptMode === `en_ja`}
+                  aria-label="和訳の表示"
+                  onClick={() =>
+                    setScriptMode(scriptMode === `en_ja` ? `en` : `en_ja`)
+                  }
+                >
+                  {scriptMode === `en_ja` ? `JA` : `EN`}
+                </button>
+                <button
+                  type="button"
+                  aria-label="3秒戻る"
+                  onClick={() => seekTo(playhead - 3)}
+                >
+                  <RotateCcw />
+                  <small>3</small>
+                </button>
+                <button
+                  type="button"
+                  className="sd-play"
+                  aria-label={isPlaying ? `一時停止` : `お手本を再生`}
+                  onClick={togglePlayback}
+                >
+                  {isPlaying ? (
+                    <Pause fill="currentColor" />
+                  ) : (
+                    <Play fill="currentColor" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  aria-label="3秒進む"
+                  onClick={() => seekTo(playhead + 3)}
+                >
+                  <RotateCw />
+                  <small>3</small>
+                </button>
+                <button
+                  type="button"
+                  className={`sd-ab ${loopStart === null ? `` : `is-active`}`}
+                  aria-label="区間リピート"
+                  onClick={toggleLoop}
+                >
+                  AB
+                </button>
+              </div>
+            </footer>
+          )}
         </div>
       );
     },
