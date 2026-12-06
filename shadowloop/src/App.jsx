@@ -72,6 +72,14 @@ import {
   saveRecording,
 } from "./lib/recordings";
 import { findPhraseRange } from "./lib/align";
+import {
+  ensureRunning,
+  getAudioContext,
+  loadReferenceBuffer,
+  playBuffer,
+  stretchedBuffer,
+  unlockAudioContext,
+} from "./lib/referencePlayer";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
 import {
@@ -172,13 +180,14 @@ export default function ShadowingApp() {
     [currentAttempt, setCurrentAttempt] = useState(null),
     [feedbackTab, setFeedbackTab] = useState(`marked`),
     [reviewAudio, setReviewAudio] = useState({}),
-    // サーバーで作ったお手本音声（mp3）。読み込めたら再生に使い、だめならブラウザの読み上げに切り替える
+    // サーバーで作ったお手本音声（mp3）。Web Audio で鳴らす。読み込めなければブラウザの読み上げに切り替える
     [reference, setReference] = useState({
       themeId: null,
       ready: false,
       duration: null,
     }),
-    referenceAudioRef = useRef(null),
+    referenceBufferRef = useRef(null),
+    playbackRef = useRef(null),
     [submitError, setSubmitError] = useState(null),
     [onboardEmail, setOnboardEmail] = useState(``),
     [onboardLevel, setOnboardLevel] = useState(`Intermediate`),
@@ -305,7 +314,8 @@ export default function ShadowingApp() {
       [themeId],
     ),
     stopPlayback = useCallback(() => {
-      (referenceAudioRef.current?.pause(),
+      (playbackRef.current?.handle.stop(),
+        (playbackRef.current = null),
         (utteranceRef.current = null),
         typeof window < `u` &&
           `speechSynthesis` in window &&
@@ -314,33 +324,36 @@ export default function ShadowingApp() {
     }, []),
     startPlayback = useCallback(
       (t, n) => {
-        const audio = referenceAudioRef.current;
-        if (referenceReady && audio) {
+        const loaded = referenceBufferRef.current;
+        const ctx =
+          loaded?.themeId === theme.id ? unlockAudioContext() : null;
+        if (ctx) {
+          playbackRef.current?.handle.stop();
+          playbackRef.current = null;
           utteranceRef.current = null;
           window.speechSynthesis?.cancel();
-          audio.onended = () => {
-            setIsPlaying(false);
-            if (loopStart === null || loopEnd === null)
-              setPlayhead(theme.duration);
-            n?.();
-          };
-          try {
-            audio.currentTime = Math.max(0, Math.min(t, theme.duration - 0.05));
-          } catch {
-            // メタデータ読み込み前は位置を変えられない
-          }
-          audio.primeToken = null;
-          audio.muted = false;
-          audio.playbackRate = speed;
-          audio.volume = store.settings.volume;
-          setPlayhead(t);
+          const rate = speed;
+          const from = Math.max(0, Math.min(t, theme.duration - 0.05));
+          const entry = { from, rate, ctx };
+          entry.handle = playBuffer(
+            ctx,
+            stretchedBuffer(ctx, loaded.buffer, rate),
+            {
+              volume: store.settings.volume,
+              offset: from / rate,
+              onEnded: () => {
+                if (playbackRef.current !== entry) return;
+                playbackRef.current = null;
+                setIsPlaying(false);
+                if (loopStart === null || loopEnd === null)
+                  setPlayhead(theme.duration);
+                n?.();
+              },
+            },
+          );
+          playbackRef.current = entry;
+          setPlayhead(from);
           setIsPlaying(true);
-          audio.play().catch(() => {
-            setIsPlaying(false);
-            showToast(
-              `お手本音声を再生できませんでした。もう一度タップしてください。`,
-            );
-          });
           return;
         }
         if (!(`speechSynthesis` in window)) {
@@ -381,22 +394,22 @@ export default function ShadowingApp() {
         speed,
         showToast,
         store.settings.volume,
-        referenceReady,
       ],
     );
   (useEffect(() => {
     if (!isPlaying) return;
     let e = window.setInterval(() => {
-      const audio = referenceAudioRef.current;
-      if (referenceReady && audio) {
-        if (
-          loopStart !== null &&
-          loopEnd !== null &&
-          audio.currentTime >= loopEnd
-        ) {
-          audio.currentTime = loopStart;
+      const entry = playbackRef.current;
+      if (entry) {
+        const position =
+          entry.from +
+          (entry.ctx.currentTime - entry.handle.startedAt) * entry.rate;
+        if (loopStart !== null && loopEnd !== null && position >= loopEnd) {
+          window.setTimeout(() => startPlayback(loopStart), 0);
+          setPlayhead(loopStart);
+          return;
         }
-        setPlayhead(audio.currentTime);
+        setPlayhead(Math.min(theme.duration, position));
         return;
       }
       setPlayhead((e) => {
@@ -411,7 +424,6 @@ export default function ShadowingApp() {
     return () => window.clearInterval(e);
   }, [
     theme.duration,
-    referenceReady,
     isPlaying,
     loopStart,
     loopEnd,
@@ -479,67 +491,47 @@ export default function ShadowingApp() {
         streamRef.current?.getTracks().forEach((e) => e.stop()),
         (streamRef.current = null),
         (audioCtxRef.current &&=
-          (audioCtxRef.current.close().catch(() => void 0), null)),
+          (audioCtxRef.current.disconnect(), null)),
         setMicLevel(0));
     }, []);
   useEffect(() => cleanupRecording, [cleanupRecording]);
-  // お手本音声をサーバーから読み込む（課題が変わるたび）
+  // お手本音声をサーバーから読み込んでデコードしておく（課題が変わるたび）
   useEffect(() => {
-    const audio = new Audio();
-    audio.preload = `auto`;
-    audio.setAttribute(`playsinline`, ``);
-    const onReady = () => {
-      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+    let cancelled = false;
+    const id = baseTheme.id;
+    setReference({ themeId: id, ready: false, duration: null });
+    loadReferenceBuffer(id)
+      .then((buffer) => {
+        if (cancelled) return;
+        referenceBufferRef.current = { themeId: id, buffer };
         setReference({
-          themeId: baseTheme.id,
+          themeId: id,
           ready: true,
-          duration: Math.round(audio.duration * 10) / 10,
+          duration: Math.round(buffer.duration * 10) / 10,
         });
-      }
-    };
-    const onError = () =>
-      setReference({ themeId: baseTheme.id, ready: false, duration: null });
-    audio.addEventListener(`loadedmetadata`, onReady);
-    audio.addEventListener(`error`, onError);
-    audio.src = `/api/reference-audio/${baseTheme.id}`;
-    referenceAudioRef.current = audio;
-    setReference({ themeId: baseTheme.id, ready: false, duration: null });
+      })
+      .catch(() => undefined);
     return () => {
-      audio.pause();
-      audio.removeEventListener(`loadedmetadata`, onReady);
-      audio.removeEventListener(`error`, onError);
-      audio.removeAttribute(`src`);
-      audio.load();
-      if (referenceAudioRef.current === audio) referenceAudioRef.current = null;
+      cancelled = true;
     };
   }, [baseTheme.id]);
+  // 0.75倍・0.9倍の音声は作るのに少し時間がかかるので、速度を選んだ時点で作っておく
+  useEffect(() => {
+    if (!referenceReady || Math.abs(speed - 1) < 0.01) return undefined;
+    const timer = window.setTimeout(() => {
+      const ctx = getAudioContext();
+      const loaded = referenceBufferRef.current;
+      if (ctx && loaded?.themeId === baseTheme.id)
+        stretchedBuffer(ctx, loaded.buffer, speed);
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [referenceReady, speed, baseTheme.id]);
 
-  // スマホのブラウザは、タップ直後でないと音を出せない。
-  // 録音ボタンを押した瞬間に無音で一度再生しておき、カウントダウン後に確実に鳴らせるようにする。
+  // スマホ（特に iPhone）は、タップの処理の中でしか音を出し始められない。
+  // 録音ボタンを押した瞬間に音声エンジンを起動しておき、カウントダウン後にお手本を鳴らせるようにする。
   function primeReferenceAudio() {
-    const audio = referenceAudioRef.current;
-    if (audio && referenceReady) {
-      const token = {};
-      audio.primeToken = token;
-      audio.muted = true;
-      audio
-        .play()
-        .then(() => {
-          // 本番の再生が始まっていたら止めない
-          if (audio.primeToken === token) {
-            audio.pause();
-            audio.currentTime = 0;
-          }
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          if (audio.primeToken === token) {
-            audio.muted = false;
-            audio.primeToken = null;
-          }
-        });
-    }
-    if (`speechSynthesis` in window) {
+    unlockAudioContext();
+    if (!referenceBufferRef.current && `speechSynthesis` in window) {
       const warmup = new SpeechSynthesisUtterance(` `);
       warmup.volume = 0;
       window.speechSynthesis.speak(warmup);
@@ -635,11 +627,12 @@ export default function ShadowingApp() {
               (recorderRef.current = null));
           }));
         try {
-          let t = new AudioContext(),
-            r = t.createAnalyser();
+          let t = getAudioContext(),
+            r = t.createAnalyser(),
+            source = t.createMediaStreamSource(e);
           ((r.fftSize = 256),
-            t.createMediaStreamSource(e).connect(r),
-            (audioCtxRef.current = t));
+            source.connect(r),
+            (audioCtxRef.current = source));
           let i = new Uint8Array(r.frequencyBinCount),
             a = () => {
               r.getByteFrequencyData(i);
@@ -652,6 +645,17 @@ export default function ShadowingApp() {
           a();
         } catch {}
         (setRecordState(`countdown`), setCountdown(3), setPlayhead(0));
+        // マイク開始で止まることがある音声エンジンを動かし直し、お手本の読み込みを待つ
+        await ensureRunning(getAudioContext());
+        await Promise.race([
+          loadReferenceBuffer(theme.id)
+            .then((buffer) => {
+              referenceBufferRef.current = { themeId: theme.id, buffer };
+            })
+            .catch(() => undefined),
+          new Promise((resolve) => window.setTimeout(resolve, 2500)),
+        ]);
+        if (streamRef.current !== e) return;
         let r = 3;
         countdownTimerRef.current = window.setInterval(() => {
           (--r,
