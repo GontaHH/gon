@@ -172,6 +172,13 @@ export default function ShadowingApp() {
     [currentAttempt, setCurrentAttempt] = useState(null),
     [feedbackTab, setFeedbackTab] = useState(`marked`),
     [reviewAudio, setReviewAudio] = useState({}),
+    // サーバーで作ったお手本音声（mp3）。読み込めたら再生に使い、だめならブラウザの読み上げに切り替える
+    [reference, setReference] = useState({
+      themeId: null,
+      ready: false,
+      duration: null,
+    }),
+    referenceAudioRef = useRef(null),
     [submitError, setSubmitError] = useState(null),
     [onboardEmail, setOnboardEmail] = useState(``),
     [onboardLevel, setOnboardLevel] = useState(`Intermediate`),
@@ -193,7 +200,15 @@ export default function ShadowingApp() {
     toastTimerRef = useRef(null),
     progressTimerRef = useRef(null),
     navTimerRef = useRef(null),
-    theme = THEME_BY_ID[themeId] ?? THEME_BY_ID[DEFAULT_THEME_ID],
+    baseTheme = THEME_BY_ID[themeId] ?? THEME_BY_ID[DEFAULT_THEME_ID],
+    referenceReady = reference.ready && reference.themeId === baseTheme.id,
+    theme = useMemo(
+      () =>
+        referenceReady && reference.duration
+          ? { ...baseTheme, duration: reference.duration }
+          : baseTheme,
+      [baseTheme, referenceReady, reference.duration],
+    ),
     latestAttempt = getLatestAttempt(store, theme.id),
     themeAttempts = store.progress[theme.id]?.attempts ?? [],
     stats = useMemo(() => computeStats(store), [store]),
@@ -290,7 +305,8 @@ export default function ShadowingApp() {
       [themeId],
     ),
     stopPlayback = useCallback(() => {
-      ((utteranceRef.current = null),
+      (referenceAudioRef.current?.pause(),
+        (utteranceRef.current = null),
         typeof window < `u` &&
           `speechSynthesis` in window &&
           window.speechSynthesis.cancel(),
@@ -298,6 +314,35 @@ export default function ShadowingApp() {
     }, []),
     startPlayback = useCallback(
       (t, n) => {
+        const audio = referenceAudioRef.current;
+        if (referenceReady && audio) {
+          utteranceRef.current = null;
+          window.speechSynthesis?.cancel();
+          audio.onended = () => {
+            setIsPlaying(false);
+            if (loopStart === null || loopEnd === null)
+              setPlayhead(theme.duration);
+            n?.();
+          };
+          try {
+            audio.currentTime = Math.max(0, Math.min(t, theme.duration - 0.05));
+          } catch {
+            // メタデータ読み込み前は位置を変えられない
+          }
+          audio.primeToken = null;
+          audio.muted = false;
+          audio.playbackRate = speed;
+          audio.volume = store.settings.volume;
+          setPlayhead(t);
+          setIsPlaying(true);
+          audio.play().catch(() => {
+            setIsPlaying(false);
+            showToast(
+              `お手本音声を再生できませんでした。もう一度タップしてください。`,
+            );
+          });
+          return;
+        }
         if (!(`speechSynthesis` in window)) {
           showToast(`このブラウザはお手本音声の再生に対応していません。`);
           return;
@@ -329,11 +374,31 @@ export default function ShadowingApp() {
           setIsPlaying(!0),
           window.speechSynthesis.speak(s));
       },
-      [theme, loopStart, loopEnd, speed, showToast, store.settings.volume],
+      [
+        theme,
+        loopStart,
+        loopEnd,
+        speed,
+        showToast,
+        store.settings.volume,
+        referenceReady,
+      ],
     );
   (useEffect(() => {
     if (!isPlaying) return;
     let e = window.setInterval(() => {
+      const audio = referenceAudioRef.current;
+      if (referenceReady && audio) {
+        if (
+          loopStart !== null &&
+          loopEnd !== null &&
+          audio.currentTime >= loopEnd
+        ) {
+          audio.currentTime = loopStart;
+        }
+        setPlayhead(audio.currentTime);
+        return;
+      }
       setPlayhead((e) => {
         let t = e + 0.1 * speed;
         return loopStart !== null && loopEnd !== null && t >= loopEnd
@@ -346,6 +411,7 @@ export default function ShadowingApp() {
     return () => window.clearInterval(e);
   }, [
     theme.duration,
+    referenceReady,
     isPlaying,
     loopStart,
     loopEnd,
@@ -417,6 +483,68 @@ export default function ShadowingApp() {
         setMicLevel(0));
     }, []);
   useEffect(() => cleanupRecording, [cleanupRecording]);
+  // お手本音声をサーバーから読み込む（課題が変わるたび）
+  useEffect(() => {
+    const audio = new Audio();
+    audio.preload = `auto`;
+    audio.setAttribute(`playsinline`, ``);
+    const onReady = () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        setReference({
+          themeId: baseTheme.id,
+          ready: true,
+          duration: Math.round(audio.duration * 10) / 10,
+        });
+      }
+    };
+    const onError = () =>
+      setReference({ themeId: baseTheme.id, ready: false, duration: null });
+    audio.addEventListener(`loadedmetadata`, onReady);
+    audio.addEventListener(`error`, onError);
+    audio.src = `/api/reference-audio/${baseTheme.id}`;
+    referenceAudioRef.current = audio;
+    setReference({ themeId: baseTheme.id, ready: false, duration: null });
+    return () => {
+      audio.pause();
+      audio.removeEventListener(`loadedmetadata`, onReady);
+      audio.removeEventListener(`error`, onError);
+      audio.removeAttribute(`src`);
+      audio.load();
+      if (referenceAudioRef.current === audio) referenceAudioRef.current = null;
+    };
+  }, [baseTheme.id]);
+
+  // スマホのブラウザは、タップ直後でないと音を出せない。
+  // 録音ボタンを押した瞬間に無音で一度再生しておき、カウントダウン後に確実に鳴らせるようにする。
+  function primeReferenceAudio() {
+    const audio = referenceAudioRef.current;
+    if (audio && referenceReady) {
+      const token = {};
+      audio.primeToken = token;
+      audio.muted = true;
+      audio
+        .play()
+        .then(() => {
+          // 本番の再生が始まっていたら止めない
+          if (audio.primeToken === token) {
+            audio.pause();
+            audio.currentTime = 0;
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (audio.primeToken === token) {
+            audio.muted = false;
+            audio.primeToken = null;
+          }
+        });
+    }
+    if (`speechSynthesis` in window) {
+      const warmup = new SpeechSynthesisUtterance(` `);
+      warmup.volume = 0;
+      window.speechSynthesis.speak(warmup);
+    }
+  }
   // 添削画面では、この回と前回の録音を端末内（IndexedDB）から読み込んで聴き比べに使う
   const shownAttempt =
     view === `feedback` ? (currentAttempt ?? latestAttempt) : null;
@@ -459,6 +587,7 @@ export default function ShadowingApp() {
         cleanupRecording());
     }, [cleanupRecording, stopPlayback]),
     startRecording = async () => {
+      primeReferenceAudio();
       (stopPlayback(),
         setMicError(null),
         setSubmitError(null),
@@ -2244,7 +2373,8 @@ export default function ShadowingApp() {
             <div>
               <strong>{theme.titleEn}</strong>
               <small>
-                課題 {THEMES.indexOf(theme) + 1} · {attempt.attemptNo}回目
+                課題 {THEMES.findIndex((item) => item.id === theme.id) + 1} ·{" "}
+                {attempt.attemptNo}回目
               </small>
             </div>
             <Badge className="attempt-badge">添削結果</Badge>
