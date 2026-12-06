@@ -24,7 +24,7 @@ before(() => {
         })),
       });
     }
-    if (body?.messages?.[0]?.content?.[1]?.type === "input_audio") {
+    if (body?.messages?.some((m) => Array.isArray(m.content) && m.content.some((c) => c.type === "input_audio"))) {
       // 最初の音声モデルは使えない想定 → 次の候補に切り替わること
       if (body.model === "gpt-audio")
         return new Response(

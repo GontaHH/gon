@@ -117,6 +117,7 @@ async function openai(path, init, timeoutMs) {
 
 const isModelProblem = (err) =>
   err?.status === 404 ||
+  err?.code === "unparseable" ||
   err?.code === "model_not_found" ||
   (err?.status === 400 &&
     /model|reasoning|unsupported|not supported|response_format/i.test(
@@ -126,15 +127,21 @@ const isModelProblem = (err) =>
 /** 候補モデルを順に試す（使えないモデルなら次へ）。 */
 async function withModels(models, run) {
   let lastError;
+  const tried = [];
   for (const model of [...new Set(models.filter(Boolean))]) {
     try {
       return await run(model);
     } catch (err) {
       lastError = err;
-      if (!isModelProblem(err)) throw err;
+      tried.push(`${model}: ${err.message}`);
+      if (!isModelProblem(err)) {
+        err.message = tried.join(" / ");
+        throw err;
+      }
       console.warn(`model ${model} unavailable: ${err.message}`);
     }
   }
+  if (lastError) lastError.message = tried.join(" / ");
   throw lastError;
 }
 
@@ -244,13 +251,18 @@ phrases は英文の最初から最後まで、意味のまとまりごとに 6�
           modalities: ["text"],
           messages: [
             {
+              role: "system",
+              content:
+                "You are an English pronunciation trainer. The user message contains the learner's recording as an audio input. Listen to that audio directly and answer only with the requested JSON, in Japanese where text is required. Never ask for the recording again.",
+            },
+            {
               role: "user",
               content: [
-                { type: "text", text: prompt },
                 {
                   type: "input_audio",
                   input_audio: { data: base64, format: "wav" },
                 },
+                { type: "text", text: `上の音声が学習者の録音です。\n${prompt}` },
               ],
             },
           ],
@@ -260,7 +272,13 @@ phrases は英文の最初から最後まで、意味のまとまりごとに 6�
     );
     const content = String(data?.choices?.[0]?.message?.content ?? "");
     const match = content.match(/\{[\s\S]*\}/);
-    if (!match) throw new Error("発音メモを読み取れませんでした。");
+    if (!match) {
+      const err = new Error(
+        `発音メモを読み取れませんでした: ${content.slice(0, 160) || JSON.stringify(data?.choices?.[0]?.message ?? {}).slice(0, 160)}`,
+      );
+      err.code = "unparseable";
+      throw err;
+    }
     const parsed = JSON.parse(match[0]);
     return {
       overall: String(parsed.overall ?? "").slice(0, 400),
@@ -330,6 +348,11 @@ async function stageAudio(form) {
     transcript: heard.value.text.slice(0, 3000),
     words: heard.value.words.slice(0, 600),
     listening: listening.status === "fulfilled" ? listening.value : null,
+    // 失敗時の理由（画面には出さない。原因調査用）
+    listeningError:
+      listening.status === "rejected"
+        ? String(listening.reason?.message ?? listening.reason).slice(0, 300)
+        : undefined,
     previous: (Array.isArray(previous) ? previous : [])
       .slice(0, 6)
       .map((p) => ({
@@ -528,7 +551,7 @@ const FEEDBACK_SCHEMA = {
           type: "string",
           description: "次回いちばん意識してほしい語句（英文からそのまま）",
         },
-        label: { type: "string", description: "12字以内" },
+        label: { type: "string", description: "日本語で12字以内の見出し（例: 句内の連結）" },
         tip: {
           type: "string",
           description: "練習中に思い出す一言（日本語・40字以内）",
@@ -742,6 +765,10 @@ async function stageSounds(ticket) {
   );
   const inScript = (phrase) =>
     theme.script.toLowerCase().includes(String(phrase).toLowerCase().trim());
+  // 英文にない語句が代表例に入っていたら消す
+  soundChecks.forEach((check) => {
+    if (check.targetText && !inScript(check.targetText)) check.targetText = "";
+  });
   return {
     soundChecks,
     soundMarks: result.soundMarks
