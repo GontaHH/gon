@@ -7,7 +7,13 @@ export function Accordion(props) {
 }
 
 export function AccordionItem({ className, ...props }) {
-  return <AccordionPrimitive.Item data-slot="accordion-item" className={cn("border-b last:border-b-0", className)} {...props} />;
+  return (
+    <AccordionPrimitive.Item
+      data-slot="accordion-item"
+      className={cn("border-b last:border-b-0", className)}
+      {...props}
+    />
+  );
 }
 
 export function AccordionTrigger({ className, children, ...props }) {

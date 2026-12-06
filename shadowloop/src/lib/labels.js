@@ -1,22 +1,25 @@
-
-
-export const SCORE_KEYS = [{
-  key: `accuracy`,
-  label: `発音精度`,
-  short: `Accuracy`
-}, {
-  key: `fluency`,
-  label: `流暢さ`,
-  short: `Fluency`
-}, {
-  key: `completeness`,
-  label: `完全性`,
-  short: `Completeness`
-}, {
-  key: `prosody`,
-  label: `抑揚`,
-  short: `Prosody`
-}];
+export const SCORE_KEYS = [
+  {
+    key: `accuracy`,
+    label: `発音精度`,
+    short: `Accuracy`,
+  },
+  {
+    key: `fluency`,
+    label: `流暢さ`,
+    short: `Fluency`,
+  },
+  {
+    key: `completeness`,
+    label: `完全性`,
+    short: `Completeness`,
+  },
+  {
+    key: `prosody`,
+    label: `抑揚`,
+    short: `Prosody`,
+  },
+];
 
 export const FOCUS_CATEGORY_LABELS = {
   stress: `強勢`,
@@ -24,7 +27,7 @@ export const FOCUS_CATEGORY_LABELS = {
   reduction: `弱形`,
   rhythm: `リズム`,
   segmental: `個別音`,
-  completeness: `脱落・挿入`
+  completeness: `脱落・挿入`,
 };
 
 export const SOUND_FEATURE_LABELS = {
@@ -37,7 +40,7 @@ export const SOUND_FEATURE_LABELS = {
   vowel: `母音`,
   consonant: `子音`,
   rhythm: `リズム`,
-  intonation: `イントネーション`
+  intonation: `イントネーション`,
 };
 
 export const FEEDBACK_STATUS_LABELS = {
@@ -45,12 +48,12 @@ export const FEEDBACK_STATUS_LABELS = {
   continued: `継続課題`,
   improved: `改善されていました！`,
   stable: `安定しています`,
-  resolved: `改善できました`
+  resolved: `改善できました`,
 };
 
 export const SOUND_CHECK_STATUS_LABELS = {
   good: `できている`,
   improve: `改善ポイント`,
   uncertain: `判定できず`,
-  not_applicable: `該当なし`
+  not_applicable: `該当なし`,
 };

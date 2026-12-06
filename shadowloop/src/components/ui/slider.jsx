@@ -2,9 +2,21 @@ import * as SliderPrimitive from "@radix-ui/react-slider";
 import { useMemo } from "react";
 import { cn } from "../../lib/cn";
 
-export function Slider({ className, defaultValue, value, min = 0, max = 100, ...props }) {
+export function Slider({
+  className,
+  defaultValue,
+  value,
+  min = 0,
+  max = 100,
+  ...props
+}) {
   const values = useMemo(
-    () => (Array.isArray(value) ? value : Array.isArray(defaultValue) ? defaultValue : [min, max]),
+    () =>
+      Array.isArray(value)
+        ? value
+        : Array.isArray(defaultValue)
+          ? defaultValue
+          : [min, max],
     [value, defaultValue, min, max],
   );
   return (
