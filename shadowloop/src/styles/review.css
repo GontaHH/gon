@@ -801,3 +801,16 @@
 .practice-dock-controls .practice-dock-ab.is-active { color: var(--teal); }
 .practice-dock-controls .practice-dock-ab.is-active small { color: var(--teal); }
 .practice-dock .record-cta { width: 100%; margin-top: 8px; min-height: 46px; }
+
+/* ------------------------------------------------------------------ マーカー箇所の読み（カタカナ） */
+.phrase-kana {
+  display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 6px;
+  background: rgba(47, 179, 187, 0.12); color: #1f7f86;
+  font-size: 0.86em; font-weight: 700; line-height: 1.6; vertical-align: baseline;
+}
+.correction-entry.is-development .phrase-kana { background: rgba(244, 71, 58, 0.1); color: #c2372c; }
+.mw-kana {
+  margin-left: 4px; padding: 0 5px; border-radius: 5px;
+  background: #f0ecfb; color: #5b46b0;
+  font-family: system-ui, sans-serif; font-size: 0.68em; font-weight: 700; white-space: nowrap;
+}

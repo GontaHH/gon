@@ -32,6 +32,7 @@ export function KindBadge({ type }) {
 
 export function CorrectionItem({ item, script, compareProps }) {
   const context = phraseContext(script, item.targetText);
+  const kana = item.pronunciationGuide?.katakana?.trim();
   return (
     <article className={`correction-entry ${item.type === `GOOD` ? `is-good` : `is-development`}`}>
       <div className="correction-entry-badges">
@@ -45,6 +46,11 @@ export function CorrectionItem({ item, script, compareProps }) {
       </div>
       <p className="correction-entry-phrase" lang="en-US">
         - {context.before && <>{context.before} </>}[{context.target}]
+        {kana && (
+          <span className="phrase-kana" lang="ja">
+            {kana}
+          </span>
+        )}
         {context.after && (/^[.,!?;:]/.test(context.after) ? context.after : ` ${context.after}`)}
       </p>
       <p className="correction-entry-comment">{correctionComment(item)}</p>

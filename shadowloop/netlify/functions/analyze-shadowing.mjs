@@ -429,6 +429,7 @@ const COACH_RULES = `あなたはプロの英語シャドーイング・トレ�
 - targetText は必ずお手本の英文に含まれる語句を、大文字小文字以外そのまま書き写す（指摘の中心になる1〜3語に絞る）。
 - 日本語は丁寧で前向きに。抽象的な言葉（「もっと自然に」等）で終わらせず、口・舌・息・強弱・つなぎ方まで具体的に書く。
 - カタカナは「目安」として、英語らしい音の崩れ（連結・脱落など）を反映して書く（例: get it out → ゲリラウ）。
+- pronunciationGuide.katakana と wordMarks の katakana は、targetText の一部ではなく全体の読みを、連結・弱形・フラップを反映したカタカナだけで書く（例: That he → ダリ）。
 - 改善ポイントは「次の1回で直せること」を優先して選ぶ。
 - 前回の改善ポイントを今回直せていたら、それを GOOD に選び、comment の最後を「改善ポイントクリアです。」で結ぶ。
 
@@ -507,7 +508,11 @@ const feedbackItem = {
       additionalProperties: false,
       required: ["katakana", "heardKatakana", "features", "explanation"],
       properties: {
-        katakana: { type: "string", description: "目指す音のカタカナ目安" },
+        katakana: {
+          type: "string",
+          description:
+            "targetText 全体の読み。目指す音を、連結・弱形・フラップを反映したカタカナで（例: That he → ダリ）",
+        },
         heardKatakana: {
           type: "string",
           description: "録音で聞こえた音のカタカナ（分からなければ空文字）",
@@ -585,11 +590,16 @@ const FEEDBACK_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["targetText", "issue", "note"],
+        required: ["targetText", "issue", "note", "katakana"],
         properties: {
           targetText: {
             type: "string",
             description: "英文の語句をそのまま（1〜4語）",
+          },
+          katakana: {
+            type: "string",
+            description:
+              "targetText 全体の読み。連結・弱形・フラップを反映したカタカナだけで（例: That he → ダリ）",
           },
           issue: {
             type: "string",
@@ -662,7 +672,11 @@ async function stageFeedback(ticket) {
       nextFocus: result.nextFocus,
       wordMarks: result.wordMarks
         .filter((m) => inScript(m.targetText))
-        .slice(0, 12),
+        .slice(0, 12)
+        .map((m) => ({
+          ...m,
+          katakana: typeof m.katakana === "string" ? m.katakana.trim() : "",
+        })),
       previousResults: result.previousResults,
     },
   };
