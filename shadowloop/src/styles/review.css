@@ -565,7 +565,7 @@
   --sd-red-strong: #ec9d98;
   background: #fff;
   min-height: 100vh;
-  padding-bottom: 190px;
+  padding-bottom: calc(190px + env(safe-area-inset-bottom));
   color: #222;
 }
 .sd-topbar {
@@ -753,3 +753,51 @@
 .sd-feedback .sd-dock .sd-dock-actions .primary-cta { background: var(--sd-teal) !important; border-radius: 12px !important; }
 .sd-feedback .compare-buttons { gap: 6px; }
 .sd-feedback .compare-buttons button { min-height: 32px; padding: 0 10px; font-size: 0.74rem; gap: 4px; }
+
+/* ------------------------------------------------------------------ 練習画面：下部に固定した再生バー */
+.practice-shell { padding-bottom: calc(196px + env(safe-area-inset-bottom)); }
+.practice-shell .practice-layout { grid-template-columns: minmax(0, 1fr); width: min(860px, 100%); }
+.practice-shell .practice-main > .practice-tip { margin-top: 0; }
+.practice-dock {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
+  background: #fff; border-top: 1px solid #14223920;
+  box-shadow: 0 -6px 18px rgba(19, 34, 56, 0.06);
+  padding: 10px max(16px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+.practice-dock-inner { max-width: 720px; margin: 0 auto; }
+.practice-dock-seek {
+  display: flex; align-items: center; gap: 12px;
+  color: var(--ink-soft); font-size: 0.82rem; font-variant-numeric: tabular-nums;
+}
+.practice-dock-seek > span { min-width: 3em; }
+.practice-dock-seek > span:last-child { text-align: right; }
+.practice-dock-slider { position: relative; flex: 1; padding: 8px 0; }
+.practice-dock-slider [data-slot=slider-track] { background: #dfe3df; height: 5px; }
+.practice-dock-slider [data-slot=slider-range] { background: var(--teal); }
+.practice-dock-slider [data-slot=slider-thumb] { border-color: var(--teal); width: 18px; height: 18px; }
+.practice-dock-slider .loop-marker {
+  top: -4px; bottom: auto; height: 14px; padding-left: 3px; line-height: 1; font-size: 0.62rem; pointer-events: none;
+}
+/* 下部の再生バーがある画面では、通知をバーの上に出す */
+.app-root:has(.practice-dock) .global-toast { bottom: calc(200px + env(safe-area-inset-bottom)); }
+.practice-dock-controls {
+  display: flex; justify-content: space-between; align-items: center; margin-top: 4px; padding: 0 4px;
+}
+.practice-dock-controls button {
+  position: relative; display: grid; place-items: center; width: 52px; height: 52px;
+  border: 0; background: none; color: var(--ink); font-weight: 800; font-size: 0.86rem;
+  -webkit-tap-highlight-color: transparent;
+}
+.practice-dock-controls button svg { width: 30px; height: 30px; stroke-width: 1.7; }
+.practice-dock-controls button small { font-size: 0.62rem; font-weight: 700; color: var(--ink-soft); line-height: 1; }
+.practice-dock-controls button svg + small { position: absolute; top: 20px; color: var(--ink); }
+.practice-dock-controls .practice-dock-play {
+  width: 62px; height: 62px; border-radius: 50%; background: var(--navy); color: #fff;
+  box-shadow: 0 8px 18px rgba(19, 34, 56, 0.2);
+}
+.practice-dock-controls .practice-dock-play svg { width: 26px; height: 26px; }
+.practice-dock-controls .practice-dock-rate,
+.practice-dock-controls .practice-dock-ab { align-content: center; gap: 3px; }
+.practice-dock-controls .practice-dock-ab.is-active { color: var(--teal); }
+.practice-dock-controls .practice-dock-ab.is-active small { color: var(--teal); }
+.practice-dock .record-cta { width: 100%; margin-top: 8px; min-height: 46px; }
