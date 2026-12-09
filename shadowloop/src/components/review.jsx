@@ -313,6 +313,22 @@ export function MarkedScript({
     };
   }, [selected, markAt, feedbackRanges, review.words, words]);
 
+  // 書き込み（wordMarks）の読み。語句の最後の語の後ろに出す
+  const kanaAfter = useMemo(() => {
+    const map = new Map();
+    review.words.forEach((word, index) =>
+      (word.notes ?? []).forEach((note) => {
+        const kana = note.katakana?.trim();
+        if (!kana) return;
+        const end = Number.isInteger(note.end)
+          ? note.end
+          : (findPhraseRange(script, note.targetText)?.end ?? index);
+        map.set(end, [...(map.get(end) ?? []), kana]);
+      }),
+    );
+    return map;
+  }, [review.words, script]);
+
   const showWords = filter !== "sounds";
   const showSounds = filter !== "words";
 
@@ -398,6 +414,12 @@ export function MarkedScript({
                     ‿
                   </span>
                 )}
+                {showWords &&
+                  kanaAfter.get(index)?.map((kana, k) => (
+                    <span key={k} className="mw-kana" lang="ja">
+                      {kana}
+                    </span>
+                  ))}
               </span>
               {linkNext ? "" : " "}
             </Fragment>
@@ -447,6 +469,11 @@ export function MarkedScript({
               <li key={index} className="fact-note">
                 <strong>{WORD_ISSUE_LABELS[note.issue] ?? "書き込み"}</strong>：
                 {note.note}
+                {note.katakana?.trim() && (
+                  <span className="phrase-kana" lang="ja">
+                    {note.katakana.trim()}
+                  </span>
+                )}
               </li>
             ))}
           </ul>

@@ -1,5 +1,5 @@
 // 添削スクリプト（単語ごとの書き込み）を組み立てる。
-import { alignTranscript, findPhraseRange, scriptWords } from "./align";
+import { alignTranscript, findPhraseRange, scriptWords } from "./align.js";
 
 export const WORD_STATUS_LABELS = {
   ok: "言えている",
@@ -56,6 +56,8 @@ export function buildReview(script, analysis) {
           issue: mark.issue,
           note: mark.note,
           targetText: mark.targetText,
+          end: range.end,
+          katakana: typeof mark.katakana === "string" ? mark.katakana.trim() : "",
         });
     }
   });

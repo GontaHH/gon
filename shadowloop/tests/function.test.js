@@ -11,7 +11,7 @@ before(() => {
   globalThis.fetch = async (url, init) => {
     const path = new URL(url).pathname;
     const body = typeof init.body === "string" ? JSON.parse(init.body) : null;
-    calls.push({ path, model: body?.model });
+    calls.push({ path, model: body?.model, body });
     const reply = (data) => new Response(JSON.stringify(data), { status: 200 });
     if (path.endsWith("/audio/transcriptions")) {
       const words = theme.script.split(/\s+/).filter((_, i) => i !== 3);
@@ -88,8 +88,11 @@ before(() => {
                     targetText: "same destination",
                     issue: "stress",
                     note: "n",
+                    katakana: " セイムデスティネイション ",
                   },
-                  { targetText: "not in script", issue: "unclear", note: "x" },
+                  { targetText: "not in script", issue: "unclear", note: "x", katakana: "ノット" },
+                  // 読みが欠けた応答でも壊れない
+                  { targetText: "the decision", issue: "unclear", note: "y" },
                 ],
                 previousResults: [],
               }),
@@ -169,7 +172,9 @@ test("3段階の解析が通り、結果が整えられる", async () => {
     completeness: 100,
     prosody: 66,
   });
-  assert.equal(a.wordMarks.length, 1, "英文にない書き込みは除く");
+  assert.equal(a.wordMarks.length, 2, "英文にない書き込みは除く");
+  assert.equal(a.wordMarks[0].katakana, "セイムデスティネイション");
+  assert.equal(a.wordMarks[1].katakana, "", "読みがなければ空文字");
   assert.ok(a.words.length > 10);
 
   const sounds = await post({ stage: "sounds", ticket: first.body.ticket });
@@ -195,4 +200,25 @@ test("存在しない課題は拒否される", async () => {
     audio: new Blob([new Uint8Array(5000)]),
   });
   assert.ok(res.body.error, JSON.stringify(res.body));
+});
+
+test("添削のスキーマ：書き込みに読み（katakana）が必須で、件数の上限とモデルは変わらない", () => {
+  const sent = calls.filter(
+    (c) => c.body?.response_format?.json_schema?.name === "shadowing_feedback",
+  );
+  assert.equal(sent.length, 1, "添削の呼び出しは1回");
+  const { model, body } = sent[0];
+  assert.equal(model, "gpt-5-mini");
+  const { schema, strict } = body.response_format.json_schema;
+  assert.equal(strict, true);
+  const mark = schema.properties.wordMarks.items;
+  assert.equal(mark.additionalProperties, false);
+  assert.deepEqual(mark.required, ["targetText", "issue", "note", "katakana"]);
+  assert.deepEqual(Object.keys(mark.properties).sort(), [...mark.required].sort());
+  assert.equal(mark.properties.katakana.type, "string");
+  assert.match(mark.properties.katakana.description, /全体/);
+  assert.match(schema.properties.wordMarks.description, /最大12件/);
+  const guide = schema.properties.feedback.items.properties.pronunciationGuide;
+  assert.match(guide.properties.katakana.description, /全体/);
+  assert.match(body.messages[0].content, /全体の読み/);
 });
