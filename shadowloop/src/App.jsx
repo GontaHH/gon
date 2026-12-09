@@ -30,8 +30,6 @@ import {
   Search,
   Settings,
   ShieldCheck,
-  SkipBack,
-  SkipForward,
   Sparkles,
   Square,
   Target,
@@ -1893,142 +1891,115 @@ export default function ShadowingApp() {
                   </article>
                 )}
               </section>
-            </main>
-            <aside className="practice-player-card">
-              <div className="player-card-heading">
-                <div>
-                  <small>REFERENCE AUDIO</small>
-                  <strong>お手本音声</strong>
-                </div>
-                <Badge className="ai-voice-badge">AI voice · en-US</Badge>
-              </div>
-              <div className="waveform" aria-hidden="true">
-                {Array.from(
-                  {
-                    length: 42,
-                  },
-                  (e, t) => {
-                    let n = 14 + ((t * 17) % 38);
-                    return (
-                      <i
-                        key={t}
-                        className={
-                          t / 41 <= playhead / theme.duration ? `is-played` : ``
-                        }
-                        style={{
-                          height: n,
-                        }}
-                      />
-                    );
-                  },
-                )}
-                {loopStart !== null && (
-                  <span
-                    className="loop-marker marker-a"
-                    style={{
-                      left: `${(loopStart / theme.duration) * 100}%`,
-                    }}
-                  >
-                    A
-                  </span>
-                )}
-                {loopEnd !== null && (
-                  <span
-                    className="loop-marker marker-b"
-                    style={{
-                      left: `${(loopEnd / theme.duration) * 100}%`,
-                    }}
-                  >
-                    B
-                  </span>
-                )}
-              </div>
-              <Slider
-                value={[playhead]}
-                min={0}
-                max={theme.duration}
-                step={0.1}
-                onValueChange={(e) => seekTo(Number(e[0]))}
-                aria-label="お手本音声の再生位置"
-              />
-              <div className="time-row">
-                <span>{formatClock(playhead)}</span>
-                <span>{formatClock(theme.duration)}</span>
-              </div>
-              <div className="player-controls">
-                <Button
-                  variant="ghost"
-                  size="icon-lg"
-                  onClick={() => seekTo(playhead - 3)}
-                  aria-label="3秒戻る"
-                >
-                  <SkipBack />
-                  <small>3</small>
-                </Button>
-                <Button
-                  className="play-button"
-                  size="icon-lg"
-                  onClick={togglePlayback}
-                  aria-label={isPlaying ? `一時停止` : `再生`}
-                >
-                  {isPlaying ? (
-                    <Pause fill="currentColor" />
-                  ) : (
-                    <Play fill="currentColor" />
-                  )}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-lg"
-                  onClick={() => seekTo(playhead + 3)}
-                  aria-label="3秒進む"
-                >
-                  <SkipForward />
-                  <small>3</small>
-                </Button>
-              </div>
-              <div className="player-options">
-                <div>
-                  <span>速度</span>
-                  <div className="rate-buttons">
-                    {[0.75, 0.9, 1].map((e) => (
-                      <button
-                        key={e}
-                        className={speed === e ? `is-active` : ``}
-                        onClick={() => {
-                          (setSpeed(e),
-                            isPlaying &&
-                              window.setTimeout(
-                                () => startPlayback(playhead),
-                                0,
-                              ));
-                        }}
-                      >
-                        {e}×
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <span>区間</span>
-                  <button
-                    className={`loop-button ${loopStart === null ? `` : `is-active`}`}
-                    onClick={toggleLoop}
-                  >
-                    {loopStart === null
-                      ? `Aを設定`
-                      : loopEnd === null
-                        ? `Bを設定`
-                        : `A–B 解除`}
-                  </button>
-                </div>
-              </div>
               <div className="practice-tip">
                 <Headphones />
                 <p>
                   <strong>イヤホン推奨</strong>
                   お手本の音漏れを防ぎ、自分の声を正確に録音します。
                 </p>
+              </div>
+            </main>
+          </div>
+          <footer className="practice-dock" aria-label="お手本音声">
+            <div className="practice-dock-inner">
+              <div className="practice-dock-seek">
+                <span>{formatClock(playhead)}</span>
+                <div className="practice-dock-slider">
+                  <Slider
+                    value={[playhead]}
+                    min={0}
+                    max={theme.duration}
+                    step={0.1}
+                    onValueChange={(e) => seekTo(Number(e[0]))}
+                    aria-label="お手本音声の再生位置"
+                  />
+                  {loopStart !== null && (
+                    <span
+                      className="loop-marker marker-a"
+                      style={{
+                        left: `${(loopStart / theme.duration) * 100}%`,
+                      }}
+                    >
+                      A
+                    </span>
+                  )}
+                  {loopEnd !== null && (
+                    <span
+                      className="loop-marker marker-b"
+                      style={{
+                        left: `${(loopEnd / theme.duration) * 100}%`,
+                      }}
+                    >
+                      B
+                    </span>
+                  )}
+                </div>
+                <span>-{formatClock(theme.duration - playhead)}</span>
+              </div>
+              <div className="practice-dock-controls">
+                <button
+                  type="button"
+                  className="practice-dock-rate"
+                  aria-label={`再生速度 ${speed}倍（タップで切り替え）`}
+                  onClick={() => {
+                    const rates = [0.75, 0.9, 1];
+                    const next = rates[(rates.indexOf(speed) + 1) % rates.length];
+                    (setSpeed(next),
+                      isPlaying &&
+                        window.setTimeout(() => startPlayback(playhead), 0));
+                  }}
+                >
+                  {speed}×<small>速度</small>
+                </button>
+                <button
+                  type="button"
+                  aria-label="3秒戻る"
+                  onClick={() => seekTo(playhead - 3)}
+                >
+                  <RotateCcw />
+                  <small>3</small>
+                </button>
+                <button
+                  type="button"
+                  className="practice-dock-play"
+                  aria-label={isPlaying ? `一時停止` : `お手本を再生`}
+                  onClick={togglePlayback}
+                >
+                  {isPlaying ? (
+                    <Pause fill="currentColor" />
+                  ) : (
+                    <Play fill="currentColor" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  aria-label="3秒進む"
+                  onClick={() => seekTo(playhead + 3)}
+                >
+                  <RotateCw />
+                  <small>3</small>
+                </button>
+                <button
+                  type="button"
+                  className={`practice-dock-ab ${loopStart === null ? `` : `is-active`}`}
+                  aria-label={
+                    loopStart === null
+                      ? `区間リピート：Aを設定`
+                      : loopEnd === null
+                        ? `区間リピート：Bを設定`
+                        : `区間リピートを解除`
+                  }
+                  onClick={toggleLoop}
+                >
+                  AB
+                  <small>
+                    {loopStart === null
+                      ? `区間`
+                      : loopEnd === null
+                        ? `B設定`
+                        : `解除`}
+                  </small>
+                </button>
               </div>
               <Button
                 className="primary-cta record-cta"
@@ -2040,8 +2011,8 @@ export default function ShadowingApp() {
                 {` 録音へ進む `}
                 <ArrowRight />
               </Button>
-            </aside>
-          </div>
+            </div>
+          </footer>
         </div>
       );
     },
