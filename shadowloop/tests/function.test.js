@@ -222,3 +222,17 @@ test("添削のスキーマ：書き込みに読み（katakana）が必須で、
   assert.match(guide.properties.katakana.description, /全体/);
   assert.match(body.messages[0].content, /全体の読み/);
 });
+
+test("添削の指示：Development は「あなたの発音 → 正しい発音 → 理由」の順で書かせる", () => {
+  const sent = calls.find(
+    (c) => c.body?.response_format?.json_schema?.name === "shadowing_feedback",
+  );
+  const rules = sent.body.messages[0].content;
+  const order = ["あなたは[", "正しくは[", "ためです"].map((key) => rules.indexOf(key));
+  order.forEach((i) => assert.ok(i >= 0));
+  assert.deepEqual([...order].sort((a, b) => a - b), order, "順番どおり");
+  assert.match(rules, /フラップT/);
+  assert.match(rules, /連結/);
+  const comment = sent.body.response_format.json_schema.schema.properties.feedback.items.properties.comment;
+  assert.match(comment.description, /あなたは\[/);
+});

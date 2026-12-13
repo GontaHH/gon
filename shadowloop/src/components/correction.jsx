@@ -2,21 +2,11 @@
 import { Check, Flame, Pause, Play } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { findPhraseRange, scriptWords } from "../lib/align";
+import { correctionComment } from "../lib/comment";
 import { phraseContext } from "../lib/utils";
 import { PhraseCompare } from "./review";
 
-/** 指摘の本文。AI のトレーナーコメントがなければ（古い記録）観察・行動から組み立てる。 */
-export function correctionComment(item) {
-  if (item.comment) return item.comment;
-  const guide = item.pronunciationGuide;
-  if (item.type === `GOOD`)
-    return guide?.heardKatakana
-      ? `${item.observation} [${guide.heardKatakana}]のように発話できていらっしゃいました。`
-      : item.observation;
-  if (guide?.heardKatakana && guide?.katakana)
-    return `[${guide.heardKatakana}]のように発話されていました。音源を正確に捉え[${guide.katakana}]のように意識して発話してみましょう。`;
-  return [item.observation, item.action].filter(Boolean).join(` `);
-}
+export { correctionComment };
 
 export function KindBadge({ type }) {
   return type === `GOOD` ? (
@@ -45,12 +35,15 @@ export function CorrectionItem({ item, script, compareProps }) {
         )}
       </div>
       <p className="correction-entry-phrase" lang="en-US">
-        - {context.before && <>{context.before} </>}[{context.target}]
-        {kana && (
-          <span className="phrase-kana" lang="ja">
-            {kana}
-          </span>
-        )}
+        - {context.before && <>{context.before} </>}
+        <span className={`phrase-stack ${kana ? `has-kana` : ``}`}>
+          <span className="phrase-stack-en">[{context.target}]</span>
+          {kana && (
+            <span className="phrase-stack-kana" lang="ja" aria-label={`正しい発音 ${kana}`}>
+              [{kana}]
+            </span>
+          )}
+        </span>
         {context.after && (/^[.,!?;:]/.test(context.after) ? context.after : ` ${context.after}`)}
       </p>
       <p className="correction-entry-comment">{correctionComment(item)}</p>
