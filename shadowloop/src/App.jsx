@@ -1255,7 +1255,8 @@ export default function ShadowingApp() {
                   <div>
                     <small>今回の重点</small>
                     <strong>
-                      {i.feedback.find((e) => e.type === `IMPROVE`)?.targetText}
+                      {i.feedback.find((e) => e.type === `IMPROVE`)?.targetText ??
+                        i.nextFocus?.targetText}
                     </strong>
                     <p>語の強弱差と、句全体のリズムを意識します。</p>
                   </div>
@@ -1722,7 +1723,7 @@ export default function ShadowingApp() {
                     <div>
                       <strong>
                         <Target />
-                        {` Improve 3`}
+                        {` Improve ${latestFeedback.filter((e) => e.type === `IMPROVE`).slice(0, 3).length}`}
                       </strong>
                       {latestFeedback
                         .filter((e) => e.type === `IMPROVE`)

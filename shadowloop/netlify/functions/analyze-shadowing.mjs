@@ -16,7 +16,12 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { THEME_BY_ID } from "../../src/data/themes.js";
-import { alignTranscript } from "../../src/lib/align.js";
+import {
+  alignTranscript,
+  findPhraseRange,
+  normalizeToken,
+} from "../../src/lib/align.js";
+import { dropSameSoundLead, isSameSound } from "../../src/lib/comment.js";
 
 const TICKET_TTL_MS = 15 * 60 * 1000;
 const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
@@ -430,6 +435,8 @@ const COACH_RULES = `あなたはプロの英語シャドーイング・トレ�
 - 日本語は丁寧で前向きに。抽象的な言葉（「もっと自然に」等）で終わらせず、口・舌・息・強弱・つなぎ方まで具体的に書く。
 - カタカナは「目安」として、英語らしい音の崩れ（連結・脱落など）を反映して書く（例: get it out → ゲリラウ）。
 - pronunciationGuide.katakana と wordMarks の katakana は、targetText の一部ではなく全体の読みを、連結・弱形・フラップを反映したカタカナだけで書く（例: That he → ダリ）。
+- 改善ポイント（IMPROVE）は 0〜3 件。根拠がある語句からだけ選ぶ。根拠とは「録音を直接聴いたメモで issue / missing になっている語句」か「突き合わせで抜けた語・別の音に聞こえた語」のこと。根拠がなければ件数を埋めるために作らない（0件でもよい）。
+- 録音で聞こえた音が正しい発音と同じ（または、ほぼ同じ）なら、それは改善ポイントではない。IMPROVE にしない。
 - 改善ポイントは「次の1回で直せること」を優先して選ぶ。
 - 前回の改善ポイントを今回直せていたら、それを GOOD に選び、comment の最後を「改善ポイントクリアです。」で結ぶ。
 
@@ -443,7 +450,8 @@ comment（学習者に見せる添削文）の書き方:
   3. 理由: 「〜ためです。」の形で、なぜその音になるのかを、起きている音声変化の名前としくみで説明する。
      例: フラップT（t が母音にはさまれ、舌で軽くはじくラ行のような音になる）、連結（子音で終わる語と母音で始まる語がつながる）、脱落（同じ・似た子音が続くと前の音が消える）、弱形（機能語が弱く短くなる）、同化（隣の音に引っぱられて別の音になる）。
      音声変化ではなく母音・子音の音そのもの、強勢やリズムの問題なら、口・舌・息・強弱で何が違うかを理由として書く。
-- 録音で聞こえた音が分からないときは 1 を省き、「正しくは[〜]です。」→ 理由 の順で書く（聞こえた音をでっち上げない）。
+- 1 の [聞こえた音] は、録音メモの「聞こえた音」か、文字起こしで聞こえた語から書く。材料がなければ 1 を省き、「正しくは[〜]です。」→ 理由 の順で書く（聞こえた音をでっち上げない。正しい発音を書き写さない）。
+- 3 の理由は「聞こえた音」と「正しい音」の違いそのものを説明する。英文にその条件がない音声変化を挙げない（例: t/d が母音にはさまれていない語句をフラップTと言わない、1語だけの語句を連結と言わない）。
 - IMPROVE の例:
   「あなたは[ゲットイット]のように発音しています。そうではなく、正しくは[ゲリッ]です。get の t が母音にはさまれてラ行のように軽くはじくフラップTになり、さらに it とつながる連結が起きるためです。」
   「あなたは[サウンディング]のように発音しています。そうではなく、正しくは[サウンディン]です。語末の g は息を止めるだけでほとんど聞こえなくなる脱落が起きるためです。」
@@ -525,7 +533,7 @@ const feedbackItem = {
         },
         heardKatakana: {
           type: "string",
-          description: "録音で聞こえた学習者の発音のカタカナ（comment の「あなたは[〜]」と同じ。分からなければ空文字）",
+          description: "録音で聞こえた学習者の発音のカタカナ（comment の「あなたは[〜]」と同じ）。録音メモの「聞こえた音」か文字起こしをもとに書き、材料がなければ空文字。正しい発音（katakana）を書き写さない",
         },
         features: { type: "array", items: { type: "string", enum: FEATURES } },
         explanation: {
@@ -590,7 +598,7 @@ const FEEDBACK_SCHEMA = {
     feedback: {
       type: "array",
       description:
-        "GOOD を3件、IMPROVE を3件（この順）。重複した語句を選ばない。",
+        "GOOD を3件、IMPROVE を0〜3件（この順）。IMPROVE は根拠（録音メモの issue/missing、抜け・別の音に聞こえた語）がある語句だけ。重複した語句を選ばない。",
       items: feedbackItem,
     },
     wordMarks: {
@@ -657,8 +665,10 @@ async function stageFeedback(ticket) {
   const goods = result.feedback.filter((f) => f.type === "GOOD").slice(0, 3);
   const improves = result.feedback
     .filter((f) => f.type === "IMPROVE")
+    .map((item) => vetImprove(item, theme.script, alignment, ticket.listening))
+    .filter(Boolean)
     .slice(0, 3);
-  if (goods.length < 3 || improves.length < 3) {
+  if (goods.length < 3) {
     throw new ApiError(
       502,
       "incomplete_feedback",
@@ -689,6 +699,77 @@ async function stageFeedback(ticket) {
         })),
       previousResults: result.previousResults,
     },
+  };
+}
+
+// ---------------------------------------------------------------- 改善ポイントの点検
+
+const tokensOf = (text) =>
+  String(text ?? "")
+    .split(/\s+/)
+    .map(normalizeToken)
+    .filter(Boolean);
+
+/** 2つの語句が英文の中で重なるか（位置が分からなければ共通の語で判断）。 */
+function overlaps(script, a, b) {
+  const ra = findPhraseRange(script, a);
+  const rb = findPhraseRange(script, b);
+  if (ra && rb) return ra.start <= rb.end && rb.start <= ra.end;
+  const set = new Set(tokensOf(b));
+  return tokensOf(a).some((token) => set.has(token));
+}
+
+/**
+ * 語句に「発音の問題があった」という根拠と、「聞こえた音」の材料があるか。
+ * 根拠: 突き合わせで抜け・別の音、または録音を直接聴いたメモで issue / missing。
+ */
+export function phraseEvidence(script, alignment, listening, targetText) {
+  const range = findPhraseRange(script, targetText);
+  const words = range ? alignment.words.slice(range.start, range.end + 1) : [];
+  const flagged = words.filter((w) => w.status !== "ok");
+  const notes = (listening?.phrases ?? []).filter((p) =>
+    overlaps(script, targetText, p.phrase),
+  );
+  const issues = notes.filter((p) => p.status !== "good");
+  return {
+    problem: flagged.length > 0 || issues.length > 0,
+    heardSource:
+      notes.some((p) => p.heard) || words.some((w) => w.status === "unclear"),
+  };
+}
+
+const FLAP = /フラップ/;
+const LINKING = /連結/;
+
+/** 理由に挙げた音声変化が、その語句で起こりうるか（起こりえないなら根拠のない説明）。 */
+export function reasonFits(targetText, text) {
+  const words = tokensOf(targetText);
+  // フラップT: t / d の前後に母音（つづり上）があること
+  if (FLAP.test(text) && !/[aeiouy][rl]?['\s]*[td]+['\s]*(?:h?[aeiouy]|le?\b)/i.test(String(targetText)))
+    return false;
+  // 連結: 2語以上であること
+  if (LINKING.test(text) && words.length < 2) return false;
+  return true;
+}
+
+/**
+ * IMPROVE を点検する。根拠のない指摘・根拠のない理由は外し（null）、
+ * 「あなたの発音」が正しい発音と同じ・材料がないときは、その比較を消す。
+ */
+export function vetImprove(item, script, alignment, listening) {
+  const guide = item.pronunciationGuide ?? {};
+  const evidence = phraseEvidence(script, alignment, listening, item.targetText);
+  if (!evidence.problem) return null;
+  const reason = `${guide.explanation ?? ""} ${item.comment ?? ""}`;
+  if (!reasonFits(item.targetText, reason)) return null;
+  const same = isSameSound(guide.heardKatakana, guide.katakana);
+  if (!same && evidence.heardSource) return item;
+  const comment = String(item.comment ?? "");
+  const lead = comment.match(/あなたは\s*\[[^\]]*\]\s*のように発音しています。\s*そうではなく、?\s*/);
+  return {
+    ...item,
+    comment: same ? dropSameSoundLead(comment) : lead ? comment.replace(lead[0], "") : comment,
+    pronunciationGuide: { ...guide, heardKatakana: "" },
   };
 }
 

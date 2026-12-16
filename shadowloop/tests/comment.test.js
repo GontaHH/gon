@@ -35,3 +35,26 @@ test("聞こえた音が分からないときは、正しい発音と理由だ�
   });
   assert.equal(text, "正しくは[エン]です。and の弱形です。");
 });
+
+test("古い記録で「あなたの発音」と「正しい発音」が同じなら、その比較は表示しない", () => {
+  const text = correctionComment({
+    type: "IMPROVE",
+    comment:
+      "あなたは[ウィ メイ ディサグリー]のように発音しています。そうではなく、正しくは[ウィメイディサグリー]です。may の弱形のためです。",
+  });
+  assert.equal(text, "正しくは[ウィメイディサグリー]です。may の弱形のためです。");
+});
+
+test("組み立てるときも、同じ音なら比較を出さない", () => {
+  const text = correctionComment({
+    type: "IMPROVE",
+    pronunciationGuide: { heardKatakana: "エン", katakana: "エン", explanation: "and の弱形です。" },
+  });
+  assert.equal(text, "正しくは[エン]です。and の弱形です。");
+});
+
+test("違う音ならそのまま", () => {
+  const comment =
+    "あなたは[ゲットイット]のように発音しています。そうではなく、正しくは[ゲリッ]です。フラップTのためです。";
+  assert.equal(correctionComment({ type: "IMPROVE", comment }), comment);
+});

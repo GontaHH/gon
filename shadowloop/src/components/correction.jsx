@@ -20,9 +20,56 @@ export function KindBadge({ type }) {
   );
 }
 
+/**
+ * 正しい発音（カタカナ）を英語の直下に置く。
+ * カタカナは語句の幅を広げないよう、下の行間に重ねて置き（文中に空白を作らない）、
+ * 段落の端からはみ出す分だけ左右にずらす。段落より長いときは折り返す。
+ */
+function useKanaPlacement(paragraphRef, stackRef, kanaRef, key) {
+  useLayoutEffect(() => {
+    const paragraph = paragraphRef.current;
+    const stack = stackRef.current;
+    const kana = kanaRef.current;
+    if (!paragraph || !stack || !kana) return undefined;
+    const place = () => {
+      kana.style.left = ``;
+      kana.style.transform = ``;
+      kana.style.whiteSpace = ``;
+      kana.style.width = ``;
+      const style = getComputedStyle(paragraph);
+      const box = paragraph.getBoundingClientRect();
+      const contentLeft = box.left + parseFloat(style.paddingLeft || `0`);
+      const contentRight = box.right - parseFloat(style.paddingRight || `0`);
+      const available = Math.max(0, contentRight - contentLeft);
+      if (kana.getBoundingClientRect().width > available) {
+        kana.style.whiteSpace = `normal`;
+        kana.style.width = `${available}px`;
+      }
+      const anchor = stack.getBoundingClientRect();
+      const width = kana.getBoundingClientRect().width;
+      let left = anchor.left + anchor.width / 2 - width / 2;
+      left = Math.min(left, contentRight - width);
+      left = Math.max(left, contentLeft);
+      kana.style.left = `${left - anchor.left}px`;
+      kana.style.transform = `none`;
+      stack.style.paddingBottom = `${kana.offsetHeight + 2}px`;
+    };
+    place();
+    const observer =
+      typeof ResizeObserver === `function` ? new ResizeObserver(place) : null;
+    observer?.observe(paragraph);
+    document.fonts?.ready?.then(place).catch(() => {});
+    return () => observer?.disconnect();
+  }, [paragraphRef, stackRef, kanaRef, key]);
+}
+
 export function CorrectionItem({ item, script, compareProps }) {
   const context = phraseContext(script, item.targetText);
   const kana = item.pronunciationGuide?.katakana?.trim();
+  const paragraphRef = useRef(null);
+  const stackRef = useRef(null);
+  const kanaRef = useRef(null);
+  useKanaPlacement(paragraphRef, stackRef, kanaRef, `${context.target}|${kana ?? ``}`);
   return (
     <article className={`correction-entry ${item.type === `GOOD` ? `is-good` : `is-development`}`}>
       <div className="correction-entry-badges">
@@ -34,12 +81,17 @@ export function CorrectionItem({ item, script, compareProps }) {
           <span className="continued-badge">継続課題</span>
         )}
       </div>
-      <p className="correction-entry-phrase" lang="en-US">
+      <p className="correction-entry-phrase" lang="en-US" ref={paragraphRef}>
         - {context.before && <>{context.before} </>}
-        <span className={`phrase-stack ${kana ? `has-kana` : ``}`}>
+        <span className={`phrase-stack ${kana ? `has-kana` : ``}`} ref={stackRef}>
           <span className="phrase-stack-en">[{context.target}]</span>
           {kana && (
-            <span className="phrase-stack-kana" lang="ja" aria-label={`正しい発音 ${kana}`}>
+            <span
+              className="phrase-stack-kana"
+              lang="ja"
+              aria-label={`正しい発音 ${kana}`}
+              ref={kanaRef}
+            >
               [{kana}]
             </span>
           )}
@@ -70,6 +122,11 @@ export function CorrectionSection({ kind, items, script, compareProps }) {
         items.map((item) => (
           <CorrectionItem key={item.id} item={item} script={script} compareProps={compareProps} />
         ))}
+      {open && !good && items.length === 0 && (
+        <p className="correction-empty">
+          今回の録音では、はっきりした改善ポイントは見つかりませんでした。この調子で続けましょう。
+        </p>
+      )}
     </section>
   );
 }

@@ -36,7 +36,7 @@ before(() => {
           {
             message: {
               content:
-                'メモ: {"overall":"良い","phrases":[{"phrase":"share the same destination","status":"good","heard":"シェア","note":"良い"}],"prosody":"","fluency":""}',
+                'メモ: {"overall":"良い","phrases":[{"phrase":"share the same destination","status":"good","heard":"シェア","note":"良い"},{"phrase":"the decision we need today","status":"issue","heard":"ザ ディシジョン ウィー ニード トゥデイ","note":"区切れている"}],"prosody":"","fluency":""}',
             },
           },
         ],
@@ -82,7 +82,23 @@ before(() => {
                 },
                 feedback: [0, 1, 2]
                   .map((i) => item("GOOD", i))
-                  .concat([0, 1, 2].map((i) => item("IMPROVE", i))),
+                  .concat([0, 1, 2].map((i) => item("IMPROVE", i)))
+                  .map((f) =>
+                    // 「あなたの発音」と「正しい発音」が同じ形で返ってきた想定
+                    f.type === "IMPROVE" && f.targetText === "the decision we need today"
+                      ? {
+                          ...f,
+                          comment:
+                            "あなたは[ザディシジョンウィニートゥデイ]のように発音しています。そうではなく、正しくは[ザ ディシジョン ウィ ニー トゥデイ]です。need の d が脱落するためです。",
+                          pronunciationGuide: {
+                            ...f.pronunciationGuide,
+                            katakana: "ザ ディシジョン ウィ ニー トゥデイ",
+                            heardKatakana: "ザディシジョンウィニートゥデイ",
+                            explanation: "need の d が脱落するためです。",
+                          },
+                        }
+                      : f,
+                  ),
                 wordMarks: [
                   {
                     targetText: "same destination",
@@ -165,7 +181,22 @@ test("3段階の解析が通り、結果が整えられる", async () => {
   const feedback = await post({ stage: "feedback", ticket: first.body.ticket });
   assert.equal(feedback.status, 200, JSON.stringify(feedback.body));
   const a = feedback.body.assessment;
-  assert.equal(a.feedback.length, 6);
+  // 根拠（抜け・別の音・録音メモの issue）のない改善ポイントは出さない
+  assert.deepEqual(
+    a.feedback.map((f) => `${f.type}:${f.targetText}`),
+    [
+      "GOOD:share the same destination",
+      "GOOD:the decision we need today",
+      "GOOD:move forward together",
+      "IMPROVE:the decision we need today",
+    ],
+  );
+  const improve = a.feedback[3];
+  assert.equal(improve.pronunciationGuide.heardKatakana, "", "同じ音なら「あなたの発音」は消す");
+  assert.equal(
+    improve.comment,
+    "正しくは[ザ ディシジョン ウィ ニー トゥデイ]です。need の d が脱落するためです。",
+  );
   assert.deepEqual(a.scores, {
     accuracy: 81,
     fluency: 70,
@@ -229,6 +260,8 @@ test("添削の指示：Development は「あなたの発音 → 正しい発音
   );
   const rules = sent.body.messages[0].content;
   const order = ["あなたは[", "正しくは[", "ためです"].map((key) => rules.indexOf(key));
+  assert.match(rules, /0〜3 件/, "件数を埋めるために作らない");
+  assert.match(rules, /IMPROVE にしない/, "同じ音なら指摘しない");
   order.forEach((i) => assert.ok(i >= 0));
   assert.deepEqual([...order].sort((a, b) => a - b), order, "順番どおり");
   assert.match(rules, /フラップT/);
