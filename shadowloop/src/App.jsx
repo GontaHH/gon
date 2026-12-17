@@ -1853,17 +1853,21 @@ export default function ShadowingApp() {
                       </div>
                     </div>
                     <p>{t.observation}</p>
-                    {t.type === `IMPROVE` && t.pronunciationGuide && (
+                    {t.pronunciationGuide?.katakana && (
                       <div className="pronunciation-guide compact">
                         <div className="pronunciation-guide-head">
                           <Volume2 />
                           <span>
-                            <small>カタカナ発音の目安</small>
+                            <small>
+                              {t.type === `GOOD`
+                                ? `正しい発音（前回このように言えました）`
+                                : `カタカナ発音の目安`}
+                            </small>
                             <strong>{t.pronunciationGuide.katakana}</strong>
                           </span>
                         </div>
                         <div className="sound-feature-tags">
-                          {t.pronunciationGuide.features.map((e) => (
+                          {(t.pronunciationGuide.features ?? []).map((e) => (
                             <span key={e}>{SOUND_FEATURE_LABELS[e]}</span>
                           ))}
                         </div>

@@ -21,7 +21,11 @@ import {
   findPhraseRange,
   normalizeToken,
 } from "../../src/lib/align.js";
-import { dropSameSoundLead, isSameSound } from "../../src/lib/comment.js";
+import {
+  dropSameSoundLead,
+  goodComment,
+  isSameSound,
+} from "../../src/lib/comment.js";
 
 const TICKET_TTL_MS = 15 * 60 * 1000;
 const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
@@ -455,7 +459,11 @@ comment（学習者に見せる添削文）の書き方:
 - IMPROVE の例:
   「あなたは[ゲットイット]のように発音しています。そうではなく、正しくは[ゲリッ]です。get の t が母音にはさまれてラ行のように軽くはじくフラップTになり、さらに it とつながる連結が起きるためです。」
   「あなたは[サウンディング]のように発音しています。そうではなく、正しくは[サウンディン]です。語末の g は息を止めるだけでほとんど聞こえなくなる脱落が起きるためです。」
-- GOOD は1〜2文で、できていた音の変化とカタカナを示す。例: 「heの弱形、連結、フラップを捉え[ダリ]のように発話できていらっしゃいました。」「andの弱形を捉え[エン]のように忠実に再現できていらっしゃいます。」
+- GOOD も正しい発音を示す（2回目以降、うまく言えた音を確認してから話せるようにするため）。必ず次の順で2〜3文:
+  1. 正しい発音: 「正しい発音は[目指す音のカタカナ]です。」（pronunciationGuide.katakana と同じ表記）
+  2. 理由: 「〜ためです。」の形で、その音になるしくみ（音声変化の名前としくみ、または口・舌・息・強弱）
+  3. できていたこと: 「今回はそのように発音できていらっしゃいました。」（前回の改善ポイントをクリアしたときは、その後に「改善ポイントクリアです。」）
+  例: 「正しい発音は[ダリ]です。he の h が弱く消え、that の t が母音にはさまれてフラップTになるためです。今回はそのように発音できていらっしゃいました。」
 - pronunciationGuide.explanation には、comment の理由（3）と同じ内容を、しくみが分かるように1〜2文で書く。`;
 
 // ---------------------------------------------------------------- stage=feedback
@@ -506,7 +514,7 @@ const feedbackItem = {
     comment: {
       type: "string",
       description:
-        "学習者に見せる添削文（日本語・敬語・カタカナ目安を [ ] で示す）。IMPROVE は「あなたは[聞こえた音]のように発音しています。→ そうではなく、正しくは[目指す音]です。→ 〜ためです（フラップT・連結・脱落・弱形・同化などの理由）」の順。GOOD は1〜2文",
+        "学習者に見せる添削文（日本語・敬語・カタカナ目安を [ ] で示す）。IMPROVE は「あなたは[聞こえた音]のように発音しています。→ そうではなく、正しくは[目指す音]です。→ 〜ためです（フラップT・連結・脱落・弱形・同化などの理由）」の順。GOOD は「正しい発音は[目指す音]です。→ 〜ためです。→ 今回はそのように発音できていらっしゃいました。」の順",
     },
     observation: {
       type: "string",
@@ -662,7 +670,13 @@ async function stageFeedback(ticket) {
     schema: FEEDBACK_SCHEMA,
   });
 
-  const goods = result.feedback.filter((f) => f.type === "GOOD").slice(0, 3);
+  const goods = result.feedback
+    .filter((f) => f.type === "GOOD")
+    .slice(0, 3)
+    .map((f) => ({
+      ...f,
+      comment: goodComment(f.comment, f.pronunciationGuide?.katakana),
+    }));
   const improves = result.feedback
     .filter((f) => f.type === "IMPROVE")
     .map((item) => vetImprove(item, theme.script, alignment, ticket.listening))

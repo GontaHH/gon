@@ -191,6 +191,8 @@ test("3段階の解析が通り、結果が整えられる", async () => {
       "IMPROVE:the decision we need today",
     ],
   );
+  // Good Point にも正しい発音と「そのように発音できていた」ことを書く
+  assert.equal(a.feedback[0].comment, "正しい発音は[カ]です。今回はそのように発音できていらっしゃいました。");
   const improve = a.feedback[3];
   assert.equal(improve.pronunciationGuide.heardKatakana, "", "同じ音なら「あなたの発音」は消す");
   assert.equal(
@@ -262,6 +264,11 @@ test("添削の指示：Development は「あなたの発音 → 正しい発音
   const order = ["あなたは[", "正しくは[", "ためです"].map((key) => rules.indexOf(key));
   assert.match(rules, /0〜3 件/, "件数を埋めるために作らない");
   assert.match(rules, /IMPROVE にしない/, "同じ音なら指摘しない");
+  const good = ["正しい発音は[", "ためです", "今回はそのように発音できていらっしゃいました"].map((key) =>
+    rules.indexOf(key, rules.indexOf("GOOD も正しい発音を示す")),
+  );
+  good.forEach((i) => assert.ok(i >= 0));
+  assert.deepEqual([...good].sort((x, y) => x - y), good, "GOOD も正しい発音 → 理由 → できていた の順");
   order.forEach((i) => assert.ok(i >= 0));
   assert.deepEqual([...order].sort((a, b) => a - b), order, "順番どおり");
   assert.match(rules, /フラップT/);

@@ -29,17 +29,40 @@ export function dropSameSoundLead(comment) {
   return text.replace(LEAD, "$2");
 }
 
+const CAN_DO = "今回はそのように発音できていらっしゃいました。";
+const CLEARED = "改善ポイントクリアです。";
+
+/**
+ * Good Point の本文。2回目以降に「こう言えばいい」を確かめられるよう、
+ * 正しい発音 [カタカナ] と「そのように発音できていた」ことを必ず含める。
+ */
+export function goodComment(comment, katakana) {
+  let text = String(comment ?? "").trim();
+  const kana = String(katakana ?? "").trim();
+  if (kana && !text.includes("[")) text = `正しい発音は[${kana}]です。${text}`;
+  if (!/でき(て|まし)/.test(text)) {
+    text = text.includes(CLEARED)
+      ? text.replace(CLEARED, `${CAN_DO}${CLEARED}`)
+      : `${text}${CAN_DO}`;
+  }
+  return text;
+}
+
 /** 指摘の本文。AI のトレーナーコメントがなければ（古い記録）観察・行動から組み立てる。 */
 export function correctionComment(item) {
   const guide = item.pronunciationGuide;
-  if (item.comment)
-    return item.type === `GOOD`
-      ? item.comment
-      : dropSameSoundLead(item.comment);
-  if (item.type === `GOOD`)
+  if (item.type === `GOOD`) {
+    if (item.comment) return goodComment(item.comment, guide?.katakana);
+    if (guide?.katakana)
+      return goodComment(
+        [item.observation, guide.explanation].filter(Boolean).join(``),
+        guide.katakana,
+      );
     return guide?.heardKatakana
       ? `${item.observation} [${guide.heardKatakana}]のように発話できていらっしゃいました。`
       : item.observation;
+  }
+  if (item.comment) return dropSameSoundLead(item.comment);
   // Development：あなたの発音 → 正しい発音 → 理由 の順（同じ音なら比較は出さない）
   if (guide?.katakana) {
     const heard =

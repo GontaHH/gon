@@ -58,3 +58,26 @@ test("違う音ならそのまま", () => {
     "あなたは[ゲットイット]のように発音しています。そうではなく、正しくは[ゲリッ]です。フラップTのためです。";
   assert.equal(correctionComment({ type: "IMPROVE", comment }), comment);
 });
+
+test("Good Point：正しい発音と「そのように発音できていた」を必ず含める", () => {
+  assert.equal(
+    correctionComment({
+      type: "GOOD",
+      comment: "he の弱形と連結を捉えていました。",
+      pronunciationGuide: { katakana: "ダリ" },
+    }),
+    "正しい発音は[ダリ]です。he の弱形と連結を捉えていました。今回はそのように発音できていらっしゃいました。",
+  );
+  // 新しい形の文はそのまま
+  const full =
+    "正しい発音は[ダリ]です。フラップTになるためです。今回はそのように発音できていらっしゃいました。改善ポイントクリアです。";
+  assert.equal(correctionComment({ type: "GOOD", comment: full, pronunciationGuide: { katakana: "ダリ" } }), full);
+  // 改善ポイントクリアは最後に残す
+  assert.equal(
+    correctionComment({ type: "GOOD", comment: "正しい発音は[エン]です。改善ポイントクリアです。", pronunciationGuide: { katakana: "エン" } }),
+    "正しい発音は[エン]です。今回はそのように発音できていらっしゃいました。改善ポイントクリアです。",
+  );
+  // 古い記録（[ ] 付きで「できていらっしゃいました」）は変えない
+  const old = "andの弱形を捉え[エン]のように発話できていらっしゃいました。";
+  assert.equal(correctionComment({ type: "GOOD", comment: old, pronunciationGuide: { katakana: "エン" } }), old);
+});
