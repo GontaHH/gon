@@ -107,8 +107,8 @@
   gap: 14px;
   align-items: flex-start;
   padding: 18px 22px;
-  border-color: #c7ebe7;
-  background: linear-gradient(135deg, #f1fbf9, #fff);
+  border-color: #cfd9e8;
+  background: #fff;
 }
 .next-focus-card > svg,
 .practice-next-focus > svg {
@@ -142,7 +142,7 @@
   margin-right: 4px;
 }
 .practice-next-focus {
-  border: 1px solid #c7ebe7;
+  border: 1px solid #cfd9e8;
   border-radius: 14px;
   margin: 12px 0;
 }
@@ -195,10 +195,10 @@
 .lg-sound-good::before,
 .lg-sound-improve::before {
   border-radius: 4px;
-  background: #d5f0ec;
+  background: #dbe5f3;
 }
 .lg-sound-improve::before {
-  background: #fde1dc;
+  background: #fbe6c2;
 }
 
 .marked-script {
@@ -231,7 +231,7 @@
   text-underline-offset: 6px;
 }
 .mw-missing {
-  color: #b3392c;
+  color: #9a5b00;
   text-decoration: underline solid var(--coral);
   text-decoration-thickness: 3px;
   text-underline-offset: 6px;
@@ -255,10 +255,10 @@
   border-radius: 0;
 }
 .mw.sm-good {
-  background: #d5f0ec;
+  background: #dbe5f3;
 }
 .mw.sm-improve {
-  background: #fde1dc;
+  background: #fbe6c2;
 }
 .mw.sm-uncertain {
   background: #eef0ed;
@@ -272,7 +272,7 @@
   border-bottom-right-radius: 8px;
 }
 .mw.is-selected {
-  box-shadow: inset 0 -0.55em 0 #c9f36a99;
+  box-shadow: inset 0 -0.55em 0 #f7dc9a;
 }
 .sm-tag {
   position: absolute;
@@ -448,6 +448,12 @@
   --note-heard-soft: #e9eef6;
   --note-next: #9a5b00;
   --note-next-soft: #fdf1da;
+  /* 共通の部品（再現率・聴き比べ・いちばん意識すること）も、この2色にそろえる */
+  --teal: var(--note-heard);
+  --teal-dark: var(--note-heard);
+  --teal-soft: var(--note-heard-soft);
+  --coral: #c27a10;
+  --coral-soft: var(--note-next-soft);
 }
 .take-page {
   background: #f6f5f1; color: var(--ink); min-height: 100vh;
