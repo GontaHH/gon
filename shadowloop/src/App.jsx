@@ -107,6 +107,8 @@ import {
   THEME_BY_ID,
 } from "./data/themes";
 import { createJobId, runAnalysisPipeline, submitStage } from "./lib/api";
+import { NEEDS_INVITE, savedInvite } from "./lib/invite";
+import { InviteDialog, RemainingToday } from "./components/invite";
 import { guideFor, withGuide } from "./lib/pronunciation";
 import { keepScreenOn } from "./lib/wakeLock";
 import {
@@ -194,6 +196,7 @@ export default function ShadowingApp() {
     referenceBufferRef = useRef(null),
     playbackRef = useRef(null),
     [submitError, setSubmitError] = useState(null),
+    [inviteOpen, setInviteOpen] = useState(!1),
     [onboardEmail, setOnboardEmail] = useState(``),
     [onboardLevel, setOnboardLevel] = useState(`Intermediate`),
     [onboardGoal, setOnboardGoal] = useState(`海外プロジェクト`),
@@ -887,7 +890,12 @@ export default function ShadowingApp() {
         );
         return;
       }
-      ((submittingRef.current = !0),
+      if (!isPreview && !savedInvite()) {
+        setInviteOpen(!0);
+        return;
+      }
+      (setSubmitError(null),
+        (submittingRef.current = !0),
         setAssessProgress(6),
         setAssessMessage(`音声を安全に準備しています`),
         navigate(`assessing`, theme.id));
@@ -972,6 +980,7 @@ export default function ShadowingApp() {
                 let n = new FormData();
                 e === `audio` && l.forEach((value, key) => n.append(key, value));
                 n.set(`jobId`, cache.jobId);
+                n.set(`inviteCode`, savedInvite());
                 t && n.set(`ticket`, t);
                 return n;
               },
@@ -1005,6 +1014,7 @@ export default function ShadowingApp() {
           (submittingRef.current = !1),
           setAssessProgress(0),
           navigate(`record`, theme.id),
+          setInviteOpen(NEEDS_INVITE.has(e?.code)),
           setSubmitError(
             e instanceof DOMException && e.name === `AbortError`
               ? `AI解析が時間内に完了しませんでした。通信を確認して、もう一度提出してください。`
@@ -2140,6 +2150,7 @@ export default function ShadowingApp() {
                   </div>
                 </div>
               )}
+              {!isPreview && <RemainingToday />}
               <div className="review-actions">
                 <Button variant="outline" onClick={discardRecording}>
                   <RotateCcw />
@@ -2152,7 +2163,7 @@ export default function ShadowingApp() {
               </div>
               <p className="privacy-copy">
                 <LockKeyhole />
-                {` 提出すると、録音をOpenAI（聞き取り）へ、聞き取った文字をClaude（Anthropic・採点）へ送信します。録音は聴き比べ用にこの端末内だけに保存します。通信が切れても受け取り直せるように、採点結果の文字（聞き取った英文を含む）だけを約1日サーバーに残し、自動で消します。`}
+                {` 提出すると、録音をOpenAI（聞き取り）へ、聞き取った文字をClaude（Anthropic・採点）へ送信します。録音は聴き比べ用にこの端末内だけに保存します。通信が切れても受け取り直せるように、採点結果の文字（聞き取った英文を含む）を約1日サーバーに残し、自動で消します。`}
               </p>
             </section>
           )}
@@ -2912,7 +2923,7 @@ export default function ShadowingApp() {
               <div>
                 <strong>学習履歴</strong>
                 <p>
-                  提出日時・スコア・フィードバックをこのブラウザに保存します。受け取り直し用に、採点結果の文字だけは約1日サーバーにも残し、自動で消します。
+                  提出日時・スコア・フィードバックをこのブラウザに保存します。サーバーには、受け取り直し用の採点結果の文字を約1日、提出した回数と時刻を約60日残し、自動で消します。
                 </p>
               </div>
               <Badge className="soft-badge">端末内</Badge>
@@ -3121,6 +3132,13 @@ export default function ShadowingApp() {
           {toast}
         </div>
       )}
+      <InviteDialog
+        open={inviteOpen}
+        onClose={() => setInviteOpen(!1)}
+        onReady={() => {
+          (setInviteOpen(!1), submitRecording());
+        }}
+      />
       <Dialog open={hydrated && !store.onboarded}>
         <DialogContent showCloseButton={!1} className="onboarding-dialog">
           <div className="onboarding-brand">
@@ -3195,7 +3213,7 @@ export default function ShadowingApp() {
               <span>
                 <strong>録音データの扱いを確認しました</strong>
                 <small>
-                  録音は提出時だけOpenAI（聞き取り）へ送信され、聞き取った文字がClaude（Anthropic・採点）へ送信されます。録音と結果はこのブラウザ内に保存し、聴き比べと振り返りに使います。採点結果の文字（聞き取った英文を含む）だけは、通信が切れても受け取り直せるように約1日サーバーにも残し、自動で消します。
+                  録音は提出時だけOpenAI（聞き取り）へ送信され、聞き取った文字がClaude（Anthropic・採点）へ送信されます。録音と結果はこのブラウザ内に保存し、聴き比べと振り返りに使います。採点結果の文字（聞き取った英文を含む）は、通信が切れても受け取り直せるように約1日サーバーにも残し、自動で消します。
                 </small>
               </span>
             </label>

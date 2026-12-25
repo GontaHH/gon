@@ -1,6 +1,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { cleanUpJobs, runOnce, useStore } from "../netlify/lib/jobs.mjs";
+import { useStore as useUsageStore } from "../netlify/lib/usage.mjs";
 import { memoryStore } from "./memory-store.js";
 import { createJobId } from "../src/lib/api.js";
 import cleanUp, { config } from "../netlify/functions/clean-up-jobs.mjs";
@@ -9,6 +10,7 @@ let store;
 beforeEach(() => {
   store = memoryStore();
   useStore(() => store);
+  useUsageStore(() => memoryStore());
 });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

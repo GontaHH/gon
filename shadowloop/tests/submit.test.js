@@ -84,3 +84,16 @@ test("採点が時間切れなら、1回だけ速いモデルに切り替えて�
   assert.deepEqual(await submitStage("feedback", form("x"), quick), { assessment: { ok: true } });
   assert.deepEqual(sent, [null, "1"]);
 });
+
+test("今日の回数が終わったときは、やり直さずに、お知らせの文だけを見せる", async () => {
+  let n = 0;
+  globalThis.fetch = async () => {
+    n += 1;
+    return Response.json({ error: { code: "daily_limit", message: "今日の採点（2回）は終わりました。", requestId: "x" } });
+  };
+  await assert.rejects(submitStage("audio", form(createJobId()), quick), (err) => {
+    assert.equal(err.message, "今日の採点（2回）は終わりました。");
+    return err.code === "daily_limit";
+  });
+  assert.equal(n, 1);
+});

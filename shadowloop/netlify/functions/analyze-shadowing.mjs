@@ -14,7 +14,10 @@
 // 途中で通信が切れても結果を捨てないように、各段階の結果を jobId ごとに保存する（lib/jobs.mjs）。
 // 同じ jobId・同じ段階の再送には、保存済みの結果を返す（実行中なら終わるのを待つ）。
 //
-// 必要な環境変数: ANTHROPIC_API_KEY（採点） / OPENAI_API_KEY（録音の聞き取り）
+// 提出できるのは招待コードを持つ人だけ（lib/access.mjs）。1日の回数とアプリ全体の費用の上限は、
+// AI を動かす直前に確かめる（lib/usage.mjs）。
+//
+// 必要な環境変数: ANTHROPIC_API_KEY（採点） / OPENAI_API_KEY（録音の聞き取り） / INVITE_CODES（招待コード）
 // 任意: COACH_MODEL / COACH_EFFORT / COACH_FAST_MODEL / OPENAI_AUDIO_MODEL / OPENAI_TRANSCRIBE_MODEL / TICKET_SECRET
 
 import {
@@ -30,8 +33,11 @@ import {
   normalizeToken,
 } from "../../src/lib/align.js";
 import { scriptPhrases, soundRange } from "../../src/lib/pronunciation.js";
+import { memberFor } from "../lib/access.mjs";
 import { askClaude, claudeKey } from "../lib/claude.mjs";
+import { ApiError } from "../lib/errors.mjs";
 import { cleanUpJobs, runOnce } from "../lib/jobs.mjs";
+import { hasConsent, meter } from "../lib/usage.mjs";
 
 const TICKET_TTL_MS = 15 * 60 * 1000;
 const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
@@ -39,14 +45,6 @@ const OPENAI = "https://api.openai.com/v1";
 
 const env = (key) =>
   (globalThis.Netlify?.env?.get(key) ?? process.env[key] ?? "").trim();
-
-class ApiError extends Error {
-  constructor(status, code, message) {
-    super(message);
-    this.status = status;
-    this.code = code;
-  }
-}
 
 const json = (body, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -293,7 +291,7 @@ function parseJsonField(value, fallback) {
   }
 }
 
-async function stageAudio(form) {
+async function stageAudio(form, usage) {
   const theme = THEME_BY_ID[String(form.get("themeId") ?? "")];
   if (!theme)
     throw new ApiError(
@@ -317,6 +315,7 @@ async function stageAudio(form) {
       "録音が短すぎます。全文を録音してください。",
     );
 
+  await usage.start();
   const [heard, listening] = await Promise.allSettled([
     transcribe(audio),
     listen(audio, theme),
@@ -807,21 +806,37 @@ export default async (req, context) => {
   // 応答の最初の1バイトまで30秒を超えると途中の経路で切られるため、
   // 処理中は空白を少しずつ送り続け、最後に JSON を送る（先頭の空白は JSON として問題ない）。
   const stage = String(form.get("stage") ?? "");
-  const work = runOnce(form.get("jobId"), stage, () => runStage(stage, form, requestId));
+  const jobId = String(form.get("jobId") ?? "");
+  let member;
+  try {
+    member = memberFor({ inviteCode: form.get("inviteCode") });
+    if (stage === "audio" && !(await hasConsent(member)))
+      throw new ApiError(403, "consent_required", "提出の前に、録音の扱いへの同意と年齢の確認が必要です。");
+  } catch (err) {
+    if (!(err instanceof ApiError)) throw err;
+    return json({ error: { code: err.code, message: err.message, requestId } }, err.status);
+  }
+  const work = runOnce(jobId, stage, async () => {
+    const usage = meter(member, jobId, stage);
+    const result = await runStage(stage, form, requestId, usage);
+    await usage.finish(!result.error);
+    return result;
+  });
   // 途中で画面側の通信が切れても、最後まで処理して結果を保存する
   context?.waitUntil?.(work.catch(() => undefined));
   if (stage === "audio") context?.waitUntil?.(cleanUpJobs());
   return streamJson(work);
 };
 
-async function runStage(stage, form, requestId) {
+async function runStage(stage, form, requestId, usage) {
   try {
     const fast = form.get("fast") === "1"; // 前回が時間切れだったときの取り直し
-    if (stage === "audio") return await stageAudio(form);
-    if (stage === "feedback")
-      return await stageFeedback(readTicket(form.get("ticket")), fast);
-    if (stage === "sounds")
-      return await stageSounds(readTicket(form.get("ticket")), fast);
+    if (stage === "audio") return await stageAudio(form, usage);
+    if (stage === "feedback" || stage === "sounds") {
+      const ticket = readTicket(form.get("ticket"));
+      await usage.start();
+      return await (stage === "feedback" ? stageFeedback : stageSounds)(ticket, fast);
+    }
     throw new ApiError(400, "unknown_stage", "解析の段階が正しくありません。");
   } catch (err) {
     if (err instanceof ApiError)

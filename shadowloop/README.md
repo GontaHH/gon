@@ -20,7 +20,7 @@
 
 録音は聴き比べのため、ブラウザの IndexedDB に保存します（最大60件・90日）。
 提出すると、録音は OpenAI（聞き取り）へ、聞き取った文字は Claude（Anthropic・採点）へ送られます。
-このアプリのサーバーに録音は保存しません。採点結果の文字（聞き取った英文を含む）だけは、通信が切れても受け取り直せるように約1日サーバーに残します。
+このアプリのサーバーに録音は保存しません。採点結果の文字（聞き取った英文を含む）は、通信が切れても受け取り直せるように約1日サーバーに残します。
 1日たったものは、提出のときと、3時間ごとの自動の掃除（`netlify/functions/clean-up-jobs.mjs`）で消します（長くても約27時間）。
 
 ## 正しい発音（固定データ）
@@ -41,6 +41,23 @@ node scripts/build-pronunciation.mjs
 画面は提出ごとに jobId を作り、各段階に付けて送ります。サーバーは結果を jobId ごとに Netlify Blobs（`analysis-jobs`）へ保存します（`netlify/lib/jobs.mjs`）。
 通信が切れたら画面が自動で送り直し（`src/lib/api.js` の `submitStage`）、済んでいれば保存した結果を、実行中なら終わるのを待って受け取ります。採点は二重に走りません。
 
+## 招待コードと、回数・費用の上限（10人の試用）
+
+提出（AI の採点）は、招待コードを持つ人だけが使えます。お手本の再生や練習はコードなしで使えます。
+
+| きまり | 内容 | 場所 |
+| --- | --- | --- |
+| だれが使えるか | `INVITE_CODES` にあるコードだけ。未設定ならだれも提出できない。初めて提出するときに、録音を米国の AI 会社が処理することへの同意と、18歳以上であることのチェックを本人が入れる（コードごとに記録） | `netlify/lib/access.mjs`、`src/components/invite.jsx` |
+| 1人1日2回 | 日本時間の0時で切り替え。採点と音声変化の両方の結果が出た提出だけ数える。失敗したら戻し、自動の取り直しは二重に数えない。失敗の繰り返しは1日5つの提出まで | `netlify/lib/usage.mjs` |
+| 全体の費用 | `MONTHLY_BUDGET_YEN`（既定4,000円）に届いたら、新しい提出を断る。AI を動かすたびに、失敗も含めて多めの見積もり（1回の採点で25円）を足す。実際の請求額ではない | 同上 |
+| 記録できないとき | 採点しない | 同上 |
+
+コードは `node scripts/make-invites.mjs 10` で作り、表示された1行を Netlify の `INVITE_CODES` に入れます。
+1人だけ止めるときは、その番号の組を消して公開し直します。だれにどの番号を渡したかは、サーバーに書かず手元で控えます。
+
+記録（Netlify Blobs の `usage`）は、番号・提出の id・時刻・同意した時刻・費用の合計だけです。回数の記録は60日で消します。
+ログインや会員の判定に替えるときは、`access.mjs` の `memberFor` が返す `{ id, dailyLimit }` を差し替えます。
+
 ## 構成
 
 ```
@@ -49,6 +66,7 @@ shadowloop/
 ├─ src/
 │  ├─ App.jsx                      画面全体（ホーム・テーマ・練習・録音・添削・実績・設定）
 │  ├─ components/review.jsx        添削スクリプト・再現率・聴き比べ
+│  ├─ components/invite.jsx        招待コード・同意・今日の残り回数
 │  ├─ components/ui/               ボタンなどの UI 部品（shadcn/ui 相当）
 │  ├─ data/themes.js               課題（英文・和訳・注目ポイント）100本
 │  ├─ lib/align.js                 英文と聞き取り結果の単語突き合わせ（サーバーと共用）
@@ -60,10 +78,12 @@ shadowloop/
 │  └─ styles/app.css, review.css   デザイン（app.css は復元元のビルド済み CSS）
 ├─ netlify/functions/analyze-shadowing.mjs   AI 添削 API（/api/analyze-shadowing）
 ├─ netlify/functions/clean-up-jobs.mjs  1日たった採点結果を消す（3時間ごと）
+├─ netlify/functions/invite.mjs    招待コードの確認と残り回数（/api/invite）
 ├─ netlify/functions/reference-audio.mjs    お手本音声（一度作って保存）
 ├─ netlify/lib/claude.mjs          Claude API の呼び出し（採点）
 ├─ netlify/lib/jobs.mjs            採点結果の一時保存
-├─ scripts/                        固定の発音データを作る道具
+├─ netlify/lib/access.mjs, usage.mjs  だれが提出したか・回数と費用の上限
+├─ scripts/                        固定の発音データと招待コードを作る道具
 ├─ public/                         アイコン・マニフェスト・Service Worker・_headers
 └─ tests/                          node --test のテスト
 ```
@@ -90,6 +110,8 @@ shadowloop/
 | --- | --- | --- |
 | `ANTHROPIC_API_KEY` | ✔ | Claude の API キー（採点）。**Secret（値を隠す）に設定することを推奨** |
 | `OPENAI_API_KEY` | ✔ | OpenAI の API キー（録音の聞き取り・お手本音声）。**Secret に設定することを推奨** |
+| `INVITE_CODES` | ✔ | 招待コード（`番号:コード` をカンマ区切り）。**Secret に設定することを推奨** |
+| `MONTHLY_BUDGET_YEN` | | アプリ全体の1か月の費用の上限（円、数字だけ。既定 `4000`） |
 | `COACH_MODEL` | | 採点に使う Claude のモデル（既定 `claude-opus-5-6`。安くするなら `claude-sonnet-5-6` / `claude-haiku-5-5`） |
 | `COACH_EFFORT` | | Claude の考える深さ（既定 `low`。上げると遅く・高くなり、50秒の打ち切りにかかりやすい） |
 | `COACH_FAST_MODEL` | | 時間切れのときに使うモデル（既定 `claude-sonnet-5-6`） |

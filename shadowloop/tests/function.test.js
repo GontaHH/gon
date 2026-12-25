@@ -2,6 +2,7 @@ import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import handler from "../netlify/functions/analyze-shadowing.mjs";
 import { useStore } from "../netlify/lib/jobs.mjs";
+import { recordConsent, remainingToday, useStore as useUsageStore } from "../netlify/lib/usage.mjs";
 import { THEME_BY_ID } from "../src/data/themes.js";
 import { createJobId } from "../src/lib/api.js";
 import { scriptPhrases } from "../src/lib/pronunciation.js";
@@ -28,8 +29,15 @@ const claudeMessage = (text, stop_reason = "end_turn") => ({
 });
 const store = memoryStore();
 useStore(() => store);
+const usageStore = memoryStore();
+useUsageStore(() => usageStore);
+// 1日の上限に当たらないよう、提出ごとに別の招待コードを使う
+const slots = Array.from({ length: 60 }, (_, i) => `t${i}`);
+const codeOf = (slot) => `TESTCODE${slot}`;
 
-before(() => {
+before(async () => {
+  process.env.INVITE_CODES = slots.map((slot) => `${slot}:${codeOf(slot)}`).join(",");
+  await Promise.all(slots.map((slot) => recordConsent({ id: `invite-${slot}` })));
   process.env.OPENAI_API_KEY = "test-key";
   process.env.ANTHROPIC_API_KEY = "test-claude-key";
   delete process.env.ANTHROPIC_BASE_URL;
@@ -109,9 +117,14 @@ before(() => {
   };
 });
 
+// 直前の録音の提出（採点の段階は、同じ提出の続きとして送る）
+let current = {};
 const post = async (fields) => {
+  if (fields.stage === "audio" && (!fields.jobId || fields.jobId !== current.jobId))
+    current = { jobId: createJobId(), inviteCode: codeOf(slots.pop()) };
+  current = { ...current, jobId: fields.jobId ?? current.jobId };
   const form = new FormData();
-  for (const [k, v] of Object.entries(fields)) form.set(k, v);
+  for (const [k, v] of Object.entries({ ...current, ...fields })) form.set(k, v);
   const res = await handler(
     new Request("http://x/api/analyze-shadowing", {
       method: "POST",
@@ -211,7 +224,7 @@ test("採点中に画面側の通信が切れても、最後まで処理して�
   const audio = new Blob([new Uint8Array(5000)], { type: "audio/wav" });
   const { ticket } = (await post({ stage: "audio", audio, themeId: theme.id, jobId })).body;
   const form = new FormData();
-  Object.entries({ stage: "feedback", ticket, jobId }).forEach(([k, v]) => form.set(k, v));
+  Object.entries({ ...current, stage: "feedback", ticket }).forEach(([k, v]) => form.set(k, v));
   const res = await handler(new Request("http://x/api/analyze-shadowing", { method: "POST", body: form }));
   await res.body.cancel(); // 通信切れ
   await new Promise((resolve) => setTimeout(resolve, 30));
@@ -222,7 +235,7 @@ test("採点中に画面側の通信が切れても、最後まで処理して�
 });
 
 test("改ざんしたチケットは拒否される", async () => {
-  const res = await post({ stage: "feedback", ticket: "abc.def" });
+  const res = await post({ stage: "feedback", ticket: "abc.def", jobId: createJobId() });
   // 応答は処理中に空白を送り続けるため常に 200。エラーは本文で返す
   assert.equal(res.status, 200);
   assert.equal(res.body.error.code, "invalid_ticket");
@@ -253,6 +266,47 @@ test("添削の指示：AI には語句の番号だけを選ばせ、発音の�
   assert.match(rules, /0〜3 件/, "件数を埋めるために作らない");
   assert.match(rules, /カタカナの発音は、どの項目にも書かない/);
   assert.ok(material.includes("0: We may disagree [ウィ メイ ディサグリー]"));
+});
+
+// ---------------------------------------------------------------- 招待コードと回数
+
+test("招待コードか同意がない提出は、AI に何も送らずに断る", async () => {
+  const audio = new Blob([new Uint8Array(5000)], { type: "audio/wav" });
+  const before = calls.length;
+  const code = async (inviteCode) => {
+    const { status, body } = await post({ stage: "audio", audio, themeId: theme.id, inviteCode });
+    return [status, body.error.code];
+  };
+  assert.deepEqual(await code(""), [401, "invite_required"]);
+  assert.deepEqual(await code("WRONGCODE1"), [401, "invite_invalid"]);
+  process.env.INVITE_CODES += ",new:NOTAGREED1";
+  assert.deepEqual(await code("NOTAGREED1"), [403, "consent_required"]);
+  assert.equal(calls.length, before);
+});
+
+test("1日2回を超えた提出と、録音のない採点の依頼は、AI に何も送らずに断る", async () => {
+  const audio = new Blob([new Uint8Array(5000)], { type: "audio/wav" });
+  const slot = slots.pop();
+  const inviteCode = codeOf(slot);
+  const submit = async () => {
+    const jobId = createJobId();
+    const { body } = await post({ stage: "audio", audio, themeId: theme.id, jobId, inviteCode });
+    if (body.error) return body.error.code;
+    const parts = await Promise.all(
+      ["feedback", "sounds"].map((stage) => post({ stage, ticket: body.ticket, jobId, inviteCode })),
+    );
+    parts.forEach((p) => assert.ok(!p.body.error, JSON.stringify(p.body)));
+    return body.ticket;
+  };
+  const ticket = await submit();
+  await submit();
+  assert.equal(await remainingToday({ id: `invite-${slot}`, dailyLimit: 2 }), 0);
+  const before = calls.length;
+  assert.equal(await submit(), "daily_limit");
+  // 使い終わったチケットを、別の提出として送り直しても採点しない
+  const again = await post({ stage: "feedback", ticket, jobId: createJobId(), inviteCode });
+  assert.equal(again.body.error.code, "unknown_job");
+  assert.equal(calls.length, before);
 });
 
 // ---------------------------------------------------------------- Claude への切り替え

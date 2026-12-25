@@ -20,7 +20,19 @@ const RETRY_BY_CODE = {
   ai_slow: "slow",
   ai_failed: "failed",
   bad_request: "connection",
+  usage_unavailable: "failed",
 };
+/** 失敗ではなくお知らせ。どの段階かや問い合わせ番号を付けずに、文だけを見せる */
+const NOTICES = new Set([
+  "invite_required",
+  "invite_invalid",
+  "consent_required",
+  "in_progress",
+  "daily_limit",
+  "too_many_tries",
+  "budget_reached",
+  "outdated",
+]);
 /** やり直しの上限と、1回目からの待ち時間（ミリ秒）。通信切れの取り直しは採点をやり直さない。 */
 const RETRY_PLAN = {
   connection: [500, 1500, 3000, 5000, 8000, 12000],
@@ -108,14 +120,17 @@ export async function callAnalyzeStage(stage, form) {
         res.status === 404
           ? "解析機能が見つかりません。最新版が公開されているか確認してください。"
           : res.status === 429
-            ? "提出回数の上限に達しました。1分ほど待って再提出してください。"
+            ? "短い時間に通信が集中しました。1分ほど待って再提出してください。"
             : [502, 503, 504].includes(res.status)
               ? "サーバーの応答が途切れました。少し待って、同じ録音を再提出してください。"
               : `サーバーが正常に応答しませんでした（HTTP ${res.status}）。`;
+      const code = data?.error?.code;
       const error = new Error(
-        `${label}：${data?.error?.message || fallback}${data?.error?.requestId ? `［問い合わせ番号：${data.error.requestId}］` : ""}`,
+        NOTICES.has(code)
+          ? data.error.message
+          : `${label}：${data?.error?.message || fallback}${data?.error?.requestId ? `［問い合わせ番号：${data.error.requestId}］` : ""}`,
       );
-      error.code = data?.error?.code;
+      error.code = code;
       error.retry =
         RETRY_BY_CODE[error.code] ??
         ([502, 503, 504].includes(res.status)

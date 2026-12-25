@@ -1,0 +1,201 @@
+// 採点の回数・費用・同意を記録し、上限を超える提出を AI に送る前に止める。
+//
+// - 1人1日の回数（日本時間の0時で切り替え）。数えるのは、採点と音声変化の両方の結果が出た提出だけ。
+//   提出中は枠を1つ押さえておき、失敗したら戻す。同じ提出（jobId）の取り直しは二重に数えない。
+// - アプリ全体の1か月の費用。AI を動かすたびに、失敗した分も含めて多めの見積もりを足す。
+// - 記録できないときは採点しない（上限なしで費用が出るのを防ぐ）。
+//
+// 保存するのは、人の番号・提出の id・時刻・同意した時刻だけ。英文・録音・メールアドレスは保存しない。
+// 任意の環境変数: MONTHLY_BUDGET_YEN（既定 4000）
+
+import { getStore } from "@netlify/blobs";
+import { ApiError } from "./errors.mjs";
+import { JOB_ID } from "./jobs.mjs";
+
+const STORE = "usage";
+/** 1日に受け付ける提出の数。失敗は回数に入れないが、際限なく繰り返せないようにする */
+const DAILY_JOBS = 5;
+/** 1つの提出で、同じ段階の AI を動かす回数（画面の自動のやり直しは、多くて4回） */
+const RUNS_PER_STAGE = 6;
+/** 最後に動いてからこの時間は「提出中」として枠を押さえる（関数の実行時間の上限は60秒） */
+const ACTIVE_MS = 3 * 60 * 1000;
+const KEEP_DAYS = 60;
+/** 1回動かすごとに足す費用の見積もり（円）。実費の見込みより3〜4割多めにしてある */
+const STAGE_YEN = { audio: 5, feedback: 13, sounds: 7 };
+const SUBMISSION_YEN = Object.values(STAGE_YEN).reduce((a, b) => a + b);
+const RESULT_STAGES = ["feedback", "sounds"];
+/** 同意の文面を変えたら日付を変える（変える前の同意は無効になり、もう一度たずねる） */
+export const CONSENT_VERSION = "2026-12-25";
+
+const env = (key) => (globalThis.Netlify?.env?.get(key) ?? process.env[key] ?? "").trim();
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+let openStore = () => getStore({ name: STORE, consistency: "strong" });
+/** テスト用：保存先を差し替える。 */
+export function useStore(factory) {
+  openStore = factory;
+}
+
+/** 日本時間の日付（YYYY-MM-DD） */
+const dayOf = (now) => new Date(now + 9 * 3600 * 1000).toISOString().slice(0, 10);
+const dayKey = (member, now) => `day/${dayOf(now)}/${member.id}`;
+const budgetKey = (now) => `budget/${dayOf(now).slice(0, 7)}`;
+const consentKey = (member) => `consent/${member.id}`;
+
+export function monthlyBudget() {
+  const yen = Number(env("MONTHLY_BUDGET_YEN") || 4000);
+  return Number.isFinite(yen) && yen >= 0 ? yen : 0; // 書き間違いのときは止める側に倒す
+}
+
+const read = async (store, key) =>
+  (await store.getWithMetadata(key, { type: "json" }))?.data ?? null;
+
+/** 読んでから書くまでに別の提出が書き換えていたら、読み直してやり直す。 */
+async function update(store, key, change) {
+  for (let i = 0; i < 20; i += 1) {
+    const entry = await store.getWithMetadata(key, { type: "json" });
+    const next = change(entry?.data ?? null);
+    const { modified } = await store.setJSON(
+      key,
+      next,
+      entry ? { onlyIfMatch: entry.etag } : { onlyIfNew: true },
+    );
+    if (modified) return next;
+    await sleep(Math.random() * 40 * (i + 1));
+  }
+  throw new Error(`${key}: 書き込みが重なり続けました`);
+}
+
+/** 保存先の不調は「採点を始めない」に変える。 */
+async function guarded(run) {
+  try {
+    return await run(openStore());
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    console.error(`usage store: ${err.message}`);
+    throw new ApiError(
+      503,
+      "usage_unavailable",
+      "回数の記録を確認できないため、採点を始めませんでした。少し待って、同じ録音を再提出してください。",
+    );
+  }
+}
+
+const isDone = (job) => RESULT_STAGES.every((stage) => job.done.includes(stage));
+const isActive = (job, now) => !job.failed && now - job.last < ACTIVE_MS;
+const isCounted = (job, now) => isDone(job) || isActive(job, now);
+
+/** 枠を1つ押さえて、この段階を動かしてよいかを決める。だめなら ApiError。 */
+function reserve(record, { member, jobId, stage, now }) {
+  const jobs = { ...record?.jobs };
+  const job = jobs[jobId];
+  if (!job && stage !== "audio")
+    throw new ApiError(409, "unknown_job", "提出の記録が見つかりません。もう一度提出してください。");
+  const others = Object.entries(jobs).filter(([id]) => id !== jobId).map(([, j]) => j);
+  if (!(job && isDone(job)) && others.filter((j) => isCounted(j, now)).length >= member.dailyLimit) {
+    if (others.filter(isDone).length < member.dailyLimit)
+      throw new ApiError(
+        429,
+        "in_progress",
+        "ほかの提出を採点しています。3分ほど待ってから、もう一度提出してください。",
+      );
+    throw new ApiError(
+      429,
+      "daily_limit",
+      `今日の採点（${member.dailyLimit}回）は終わりました。日本時間の0時を過ぎると、また提出できます。お手本を聴く練習は、今日も続けられます。`,
+    );
+  }
+  if (!job && others.length >= DAILY_JOBS)
+    throw new ApiError(
+      429,
+      "too_many_tries",
+      "うまくいかない提出が続いたため、今日の受け付けを止めました。日本時間の0時を過ぎると、また提出できます。",
+    );
+  const runs = { ...job?.runs, [stage]: (job?.runs[stage] ?? 0) + 1 };
+  if (runs[stage] > RUNS_PER_STAGE)
+    throw new ApiError(429, "too_many_tries", "この録音の採点を終えられませんでした。もう一度録音してください。");
+  jobs[jobId] = { at: job?.at ?? now, last: now, failed: false, done: job?.done ?? [], runs };
+  return { jobs };
+}
+
+/** 費用を足す。新しい提出（audio）は、最後まで採点する分の余りがなければ断る。 */
+const charge = (stage) => (record) => {
+  const yen = record?.yen ?? 0;
+  if (stage === "audio" && yen + SUBMISSION_YEN > monthlyBudget())
+    throw new ApiError(
+      429,
+      "budget_reached",
+      "アプリ全体の今月の採点が上限に達したため、受け付けを止めています。回数は減っていません。",
+    );
+  return { yen: yen + STAGE_YEN[stage], runs: (record?.runs ?? 0) + 1 };
+};
+
+/**
+ * 提出の1段階ぶんの記録係。AI を動かす直前に start、終わったら finish を呼ぶ。
+ * 送られた内容の間違い（AI を動かす前に分かるもの）では start しないので、何も減らない。
+ */
+export function meter(member, jobId, stage, clock = Date.now) {
+  let key = null;
+  const settle = (ok) =>
+    update(openStore(), key, (record) => {
+      const job = record.jobs[jobId];
+      const next = ok ? { ...job, done: [...new Set([...job.done, stage])] } : { ...job, failed: true };
+      return { jobs: { ...record.jobs, [jobId]: next } };
+    });
+  return {
+    async start() {
+      if (!JOB_ID.test(jobId))
+        throw new ApiError(400, "outdated", "画面が古くなっています。ページを再読み込みしてから提出してください。");
+      const now = clock();
+      await guarded(async (store) => {
+        // 0時をまたいだ提出は、始めた日の回数に入れる
+        const yesterday = dayKey(member, now - 24 * 3600 * 1000);
+        const target = (await read(store, yesterday))?.jobs[jobId] ? yesterday : dayKey(member, now);
+        await update(store, target, (record) => reserve(record, { member, jobId, stage, now }));
+        key = target;
+        try {
+          await update(store, budgetKey(now), charge(stage));
+        } catch (err) {
+          await settle(false);
+          key = null;
+          throw err;
+        }
+      });
+    },
+    async finish(ok) {
+      if (!key) return;
+      try {
+        await settle(ok);
+      } catch (err) {
+        // 採点は終わっているので結果は返す。枠は ACTIVE_MS で自然に空く
+        console.error(`usage not recorded: ${err.message}`);
+      }
+    },
+  };
+}
+
+/** 今日の残り回数 */
+export const remainingToday = (member, now = Date.now()) =>
+  guarded(async (store) => {
+    const jobs = Object.values((await read(store, dayKey(member, now)))?.jobs ?? {});
+    return Math.max(0, member.dailyLimit - jobs.filter((job) => isCounted(job, now)).length);
+  });
+
+/** 本人が画面でチェックを入れた同意を記録する。 */
+export const recordConsent = (member, now = Date.now()) =>
+  guarded((store) =>
+    update(store, consentKey(member), () => ({ version: CONSENT_VERSION, at: now })),
+  );
+
+export const hasConsent = (member) =>
+  guarded(async (store) => (await read(store, consentKey(member)))?.version === CONSENT_VERSION);
+
+/** 古い回数の記録を消す（費用の合計と同意は残す）。消した件数を返す。 */
+export async function cleanUpUsage(now = Date.now()) {
+  const store = openStore();
+  const oldest = dayOf(now - KEEP_DAYS * 24 * 3600 * 1000);
+  const { blobs } = await store.list({ prefix: "day/" });
+  const old = blobs.filter(({ key }) => key.split("/")[1] < oldest);
+  await Promise.all(old.map(({ key }) => store.delete(key)));
+  return old.length;
+}

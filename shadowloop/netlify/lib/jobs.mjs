@@ -14,7 +14,7 @@ const STALE_MS = 65 * 1000;
 const WAIT_MS = 50 * 1000;
 const POLL_MS = 1000;
 
-const JOB_ID = /^([0-9a-z]{8,9})-[0-9a-z-]{16,40}$/;
+export const JOB_ID = /^([0-9a-z]{8,9})-[0-9a-z-]{16,40}$/;
 
 /** jobId の先頭（作った時刻）。形が違えば null。 */
 function createdAt(jobId) {

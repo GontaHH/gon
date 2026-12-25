@@ -17,8 +17,9 @@ export function memoryStore() {
     async delete(key) {
       data.delete(key);
     },
-    async list() {
-      return { blobs: [...data.keys()].map((key) => ({ key })), directories: [] };
+    async list({ prefix = "" } = {}) {
+      const keys = [...data.keys()].filter((key) => key.startsWith(prefix));
+      return { blobs: keys.map((key) => ({ key })), directories: [] };
     },
     keys: () => [...data.keys()],
     size: () => data.size,
