@@ -98,13 +98,9 @@ before(() => {
             previousResults: [],
           }
         : {
-            soundChecks: [
-              { feature: "linking", status: "good", phraseId: idOf("If we agree"), observation: "o" },
-              // 一覧にその音声変化がない語句を選んだ場合
-              { feature: "reduction", status: "good", phraseId: idOf("We may disagree"), observation: "x" },
-            ],
             soundMarks: [
               { phraseId: idOf("on the route"), feature: "reduction", status: "good" },
+              // 一覧にその音声変化がない語句を選んだ場合
               { phraseId: idOf("We may disagree"), feature: "flap", status: "good" },
             ],
           };
@@ -171,17 +167,26 @@ test("3段階の解析が通り、結果が整えられる", async () => {
 
   const sounds = await post({ stage: "sounds", ticket: first.body.ticket });
   assert.equal(sounds.status, 200);
-  assert.deepEqual(
-    sounds.body.soundChecks.map((c) => c.feature),
-    ["flap", "linking", "reduction", "elision", "assimilation"],
-  );
-  const check = Object.fromEntries(sounds.body.soundChecks.map((c) => [c.feature, c]));
-  assert.equal(check.linking.status, "good");
-  assert.match(check.linking.explanation, /we は「イ」の口で終わる母音/);
-  assert.equal(check.reduction.status, "uncertain", "その音声変化のない語句を選んだ判定は使わない");
   assert.deepEqual(sounds.body.soundMarks, [
     { targetText: "the", start: 4, end: 4, feature: "reduction", status: "good" },
   ]);
+  const schema = calls.at(-1).body.output_config.format.schema;
+  assert.deepEqual(schema.required, ["soundMarks"], "画面に出さない評価は AI に作らせない");
+});
+
+test("更新の前から開いたままの画面でも、提出を完了できる", async () => {
+  const { body } = await post({ stage: "sounds", ticket: await newTicket() });
+  // 前の画面は、5種類の判定がそろっていないと提出を失敗にする
+  assert.deepEqual(
+    body.soundChecks.map((c) => [c.feature, c.status]),
+    [
+      ["flap", "uncertain"],
+      ["linking", "uncertain"],
+      ["reduction", "good"],
+      ["elision", "uncertain"],
+      ["assimilation", "uncertain"],
+    ],
+  );
 });
 
 test("同じ提出を取り直しても、AI の呼び出しは増えない", async () => {
@@ -339,7 +344,7 @@ test("途中で終わった Claude の答えは、JSON として読めても使�
   const ticket = await newTicket();
   for (const reason of ["refusal", "max_tokens", "schema_enforcement_failed"]) {
     const { body } = await withClaude(
-      () => Response.json(claudeMessage('{"soundChecks":[],"soundMarks":[]}', reason)),
+      () => Response.json(claudeMessage('{"soundMarks":[]}', reason)),
       () => post({ stage: "sounds", ticket }),
     );
     assert.equal(body.error.code, "ai_failed", reason);

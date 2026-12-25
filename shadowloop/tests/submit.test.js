@@ -59,7 +59,7 @@ test("途中結果の期限が切れたら、新しい jobId で1度だけ最初
       seen.push(`${stage}:${ticket ?? ""}`);
       if (ticket === "t0") throw Object.assign(new Error("期限切れ"), { code: "expired_ticket" });
       if (stage === "audio") return { ticket: "t1", expiresAt: Date.now() + 60000 };
-      return stage === "feedback" ? { assessment: { a: 1 } } : { soundChecks: [], soundMarks: [] };
+      return stage === "feedback" ? { assessment: { a: 1 } } : { soundMarks: [] };
     },
     () => {},
   );

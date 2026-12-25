@@ -208,14 +208,11 @@ export async function runAnalysisPipeline(cache, call, onProgress, restarted = f
   if (!cache.sounds) {
     jobs.push(
       call("sounds", cache.ticket).then((result) => {
-        if (!result.soundChecks)
+        if (!Array.isArray(result.soundMarks))
           throw new Error(
             "音声変化の評価を取得できませんでした。もう一度提出してください。",
           );
-        cache.sounds = {
-          soundChecks: result.soundChecks,
-          soundMarks: result.soundMarks ?? [],
-        };
+        cache.sounds = { soundMarks: result.soundMarks };
         onProgress(
           75,
           cache.assessment

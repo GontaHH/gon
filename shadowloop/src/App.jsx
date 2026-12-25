@@ -62,7 +62,6 @@ import {
 } from "./components/ui/accordion";
 import {
   MarkedScript,
-  PhraseCompare,
   ReviewSummary,
 } from "./components/review";
 import { buildDemoReview, buildReview } from "./lib/review";
@@ -113,8 +112,6 @@ import { keepScreenOn } from "./lib/wakeLock";
 import {
   FEEDBACK_STATUS_LABELS,
   FOCUS_CATEGORY_LABELS,
-  SOUND_CHECK_STATUS_LABELS,
-  SOUND_FEATURE_LABELS,
 } from "./lib/labels";
 import {
   LEGACY_STORE_KEY,
@@ -794,7 +791,6 @@ export default function ShadowingApp() {
           scores,
           feedback,
           transcript: analysis?.transcript,
-          soundChecks: analysis?.soundChecks,
           review,
           coachComment: analysis?.coachComment ?? null,
           nextFocus:
@@ -994,9 +990,7 @@ export default function ShadowingApp() {
           !u ||
           !u.scores ||
           !Array.isArray(u.feedback) ||
-          u.feedback.length === 0 ||
-          !Array.isArray(u.soundChecks) ||
-          u.soundChecks.length !== 5
+          u.feedback.length === 0
         )
           throw Error(
             `AIの評価結果を確認できませんでした。もう一度お試しください。`,
@@ -2462,69 +2456,6 @@ export default function ShadowingApp() {
                       previousRecordingUrl={previousUrl}
                       speech={speech}
                     />
-                  )}
-                  {attempt.soundChecks && (
-                    <section className="sound-audit-panel">
-                      <div className="sound-audit-heading">
-                        <div>
-                          <small>CONNECTED SPEECH REVIEW</small>
-                          <h3>5つの音声変化を全文から確認</h3>
-                        </div>
-                      </div>
-                      <div className="sound-audit-list">
-                        {attempt.soundChecks.map((check) => {
-                          const guide = check.targetText
-                            ? guideFor(theme.script, check.targetText)
-                            : null;
-                          const sounds = (guide?.sounds ?? []).filter(
-                            (sound) => sound.feature === check.feature,
-                          );
-                          return (
-                            <details
-                              key={check.feature}
-                              className={`sound-audit-item status-${check.status}`}
-                            >
-                              <summary>
-                                <strong>
-                                  {SOUND_FEATURE_LABELS[check.feature]}
-                                </strong>
-                                <span>
-                                  {guide?.targetText ??
-                                    (check.targetText || `対象箇所なし`)}
-                                </span>
-                                <Badge variant="outline">
-                                  {SOUND_CHECK_STATUS_LABELS[check.status]}
-                                </Badge>
-                              </summary>
-                              <div>
-                                {guide && (
-                                  <p>
-                                    正しい発音は <b>［{guide.katakana}］</b>{" "}
-                                    です。
-                                  </p>
-                                )}
-                                {sounds.length
-                                  ? sounds.map((sound, index) => (
-                                      <p key={index}>{sound.text}</p>
-                                    ))
-                                  : check.explanation && (
-                                      <p>{check.explanation}</p>
-                                    )}
-                                {check.observation && (
-                                  <p>今回の録音：{check.observation}</p>
-                                )}
-                                {check.targetText && (
-                                  <PhraseCompare
-                                    phrase={guide?.targetText ?? check.targetText}
-                                    {...compareProps}
-                                  />
-                                )}
-                              </div>
-                            </details>
-                          );
-                        })}
-                      </div>
-                    </section>
                   )}
                   {attempt.transcript && (
                     <section className="heard-transcript">

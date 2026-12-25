@@ -82,7 +82,7 @@ shadowloop/
      - 書き込み（「くわしい分析」の添削スクリプトに表示）
      - 講評
      - 次の重点
-     - 音声変化5種の評価
+     - 音声変化ができていた箇所・できていなかった箇所（「くわしい分析」の添削スクリプトに表示）
 
 ### 環境変数（Netlify の Project configuration → Environment variables）
 

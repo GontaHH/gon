@@ -697,33 +697,8 @@ const SOUND_FEATURES = [
 const SOUNDS_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["soundChecks", "soundMarks"],
+  required: ["soundMarks"],
   properties: {
-    soundChecks: {
-      type: "array",
-      description:
-        "flap, linking, reduction, elision, assimilation の順に必ず5件",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["feature", "status", "phraseId", "observation"],
-        properties: {
-          feature: { type: "string", enum: SOUND_FEATURES },
-          status: {
-            type: "string",
-            enum: ["good", "improve", "uncertain", "not_applicable"],
-          },
-          phraseId: {
-            ...phraseId,
-            description: "代表的な語句の番号（その音声変化が一覧に書かれている語句から選ぶ。なければ -1）",
-          },
-          observation: {
-            type: "string",
-            description: "録音でどうだったか（日本語・1文。カタカナの発音は書かない）",
-          },
-        },
-      },
-    },
     soundMarks: {
       type: "array",
       description:
@@ -751,47 +726,40 @@ async function stageSounds(ticket, fast) {
 - reduction: 機能語が弱く短くなる
 - elision: 音が脱落する・破裂させない
 - assimilation: 隣の音に影響されて変わる
-どの語句でどの音声変化が起きるかは【語句の一覧】に書いてあります。一覧に該当がなければ not_applicable、録音から判断できなければ uncertain にしてください。`,
-    user: `${text}\n\n5種類の音声変化を評価してください。`,
+どの語句でどの音声変化が起きるかは【語句の一覧】に書いてあります。一覧に書かれている音声変化だけを選び、録音から判断できなければ uncertain にしてください。`,
+    user: `${text}\n\n音声変化ができていたかを、箇所ごとに評価してください。`,
     schema: SOUNDS_SCHEMA,
     label: "sounds",
     fast,
   });
   const soundsIn = (id, feature) =>
     phrases.find((p) => p.id === id)?.sounds.filter((s) => s.feature === feature) ?? [];
-  const byFeature = new Map(result.soundChecks.map((c) => [c.feature, c]));
-  const soundChecks = SOUND_FEATURES.map((feature) => {
-    const places = phrases.filter((p) => p.features.includes(feature));
-    if (!places.length)
-      return { feature, status: "not_applicable", targetText: "", observation: "", explanation: "" };
-    const check = byFeature.get(feature);
-    const place = places.find((p) => p.id === check?.phraseId) ?? places[0];
-    const chosen = place.id === check?.phraseId && check.status !== "not_applicable";
-    return {
-      feature,
-      status: chosen ? check.status : "uncertain",
-      targetText: place.targetText,
-      observation: chosen ? check.observation : "判断できませんでした。",
-      // しくみの解説は固定（画面では、保存済みの最新のデータから出す）
-      explanation: soundsIn(place.id, feature)
-        .map((s) => s.text)
-        .join(""),
-    };
-  });
+  const soundMarks = result.soundMarks
+    .flatMap((m) =>
+      soundsIn(m.phraseId, m.feature)
+        .slice(0, 1)
+        .map((s) => ({
+          targetText: s.targetText.split(" / ")[0],
+          ...soundRange(theme.script, phrases.find((p) => p.id === m.phraseId), s),
+          feature: m.feature,
+          status: m.status,
+        })),
+    )
+    .slice(0, 16);
   return {
-    soundChecks,
-    soundMarks: result.soundMarks
-      .flatMap((m) =>
-        soundsIn(m.phraseId, m.feature)
-          .slice(0, 1)
-          .map((s) => ({
-            targetText: s.targetText.split(" / ")[0],
-            ...soundRange(theme.script, phrases.find((p) => p.id === m.phraseId), s),
-            feature: m.feature,
-            status: m.status,
-          })),
-      )
-      .slice(0, 16),
+    soundMarks,
+    // 今の画面は使わない。更新の前から開いたままの画面は、この5件がそろわないと提出を失敗にするため残す
+    // （AI には作らせず、soundMarks から組み立てる）
+    soundChecks: SOUND_FEATURES.map((feature) => {
+      const mark = soundMarks.find((m) => m.feature === feature);
+      return {
+        feature,
+        status: mark?.status ?? "uncertain",
+        targetText: mark?.targetText ?? "",
+        observation: "",
+        explanation: "",
+      };
+    }),
   };
 }
 
