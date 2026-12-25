@@ -1,4 +1,4 @@
-import { Check, Clock3 } from "lucide-react";
+import { Check } from "lucide-react";
 import { SCORE_KEYS } from "../lib/labels";
 
 export function BrandMark({ compact: e = !1 }) {
@@ -31,31 +31,18 @@ export function RoundDots({ count: e }) {
   );
 }
 
-export function ScoreStrip({ scores: e, previous: t }) {
+export function ScoreStrip({ scores: e }) {
   return (
     <div className="score-strip">
-      {SCORE_KEYS.map(({ key: n, label: r, short: i }) => {
-        let a = t ? e[n] - t[n] : 0;
-        return (
-          <div key={n} className="score-cell">
-            <div className="score-cell-top">
-              <span>{i}</span>
-              {a !== 0 && (
-                <small className={a > 0 ? `delta-up` : `delta-down`}>
-                  {a > 0 ? `+` : ``}
-                  {a}
-                </small>
-              )}
-            </div>
-            <strong>{e[n]}</strong>
-            <span className="score-label-ja">{r}</span>
+      {SCORE_KEYS.map(({ key: n, label: r, short: i }) => (
+        <div key={n} className="score-cell">
+          <div className="score-cell-top">
+            <span>{i}</span>
           </div>
-        );
-      })}
+          <strong>{e[n]}</strong>
+          <span className="score-label-ja">{r}</span>
+        </div>
+      ))}
     </div>
   );
-}
-
-export function ClockIcon() {
-  return <Clock3 size={18} />;
 }

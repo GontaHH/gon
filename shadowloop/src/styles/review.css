@@ -1,17 +1,8 @@
-/* 添削画面の追加スタイル（再現率・添削スクリプト・聴き比べ・次の重点） */
-
-.review-tabs {
-  grid-template-columns: repeat(3, 1fr);
-}
-.review-tabs button {
-  font-size: 0.86rem;
-  padding: 0 6px;
-}
+/* 振り返り・練習画面の追加スタイル */
 
 /* ---- 再現率 ---- */
 .review-summary-card,
 .marked-script-card,
-.previous-results-card,
 .next-focus-card {
   background: #fff;
   border: 1px solid #e0e4e5;
@@ -63,23 +54,6 @@
   font-size: 0.78rem;
   line-height: 1.6;
 }
-.rate-delta {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-weight: 800;
-  background: #eef0ed;
-  color: var(--ink);
-}
-.rate-delta.up {
-  background: var(--teal-soft);
-  color: var(--teal-dark);
-}
-.rate-delta.down {
-  background: var(--coral-soft);
-  color: #b3392c;
-}
 .rate-bar {
   display: flex;
   height: 10px;
@@ -126,87 +100,15 @@
   color: var(--ink);
   margin-left: 2px;
 }
-.rate-history {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 10px;
-  margin-top: 18px;
-  padding-top: 16px;
-  border-top: 1px solid var(--line);
-}
-.rate-history div {
-  display: grid;
-  grid-template-rows: 64px auto auto;
-  justify-items: center;
-  align-items: end;
-  gap: 2px;
-  font-size: 0.7rem;
-  color: var(--ink-soft);
-}
-.rate-history span {
-  width: 22px;
-  border-radius: 6px 6px 2px 2px;
-  background: #cfe7e4;
-}
-.rate-history .is-current span {
-  background: var(--teal);
-}
-.rate-history b {
-  color: var(--ink);
-}
-
-/* ---- 前回の振り返り・次の重点 ---- */
-.previous-results-card {
-  padding: 20px 26px;
-}
-.previous-results-card h3 {
-  margin: 0 0 10px;
-  font-size: 1rem;
-}
-.previous-results-card ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  display: grid;
-  gap: 10px;
-}
-.previous-results-card li {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 2px 10px;
-  align-items: center;
-}
-.previous-results-card li p {
-  grid-column: 2;
-  margin: 0;
-  font-size: 0.78rem;
-  color: var(--ink-soft);
-}
-.result-badge {
-  grid-row: span 2;
-  align-self: start;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 0.68rem;
-  font-weight: 850;
-  background: #eef0ed;
-}
-.result-improved .result-badge {
-  background: var(--teal-soft);
-  color: var(--teal-dark);
-}
-.result-continued .result-badge {
-  background: var(--coral-soft);
-  color: #b3392c;
-}
+/* ---- いちばん意識すること ---- */
 .next-focus-card,
 .practice-next-focus {
   display: flex;
   gap: 14px;
   align-items: flex-start;
   padding: 18px 22px;
-  border-color: #c7ebe7;
-  background: linear-gradient(135deg, #f1fbf9, #fff);
+  border-color: #cfd9e8;
+  background: #fff;
 }
 .next-focus-card > svg,
 .practice-next-focus > svg {
@@ -240,12 +142,12 @@
   margin-right: 4px;
 }
 .practice-next-focus {
-  border: 1px solid #c7ebe7;
+  border: 1px solid #cfd9e8;
   border-radius: 14px;
   margin: 12px 0;
 }
 
-/* ---- 添削スクリプト ---- */
+/* ---- 単語ごとの記録 ---- */
 .marked-script-card {
   padding: 22px 26px 24px;
 }
@@ -290,15 +192,6 @@
 .lg-prosody::before {
   text-decoration: underline dotted #7a62d1 3px;
 }
-.lg-sound-good::before,
-.lg-sound-improve::before {
-  border-radius: 4px;
-  background: #d5f0ec;
-}
-.lg-sound-improve::before {
-  background: #fde1dc;
-}
-
 .marked-script {
   margin: 14px 0 0;
   font-family: Georgia, "Times New Roman", serif;
@@ -329,7 +222,7 @@
   text-underline-offset: 6px;
 }
 .mw-missing {
-  color: #b3392c;
+  color: #9a5b00;
   text-decoration: underline solid var(--coral);
   text-decoration-thickness: 3px;
   text-underline-offset: 6px;
@@ -349,55 +242,8 @@
   border-radius: 50%;
   background: #7a62d1;
 }
-.mw.sm {
-  border-radius: 0;
-}
-.mw.sm-good {
-  background: #d5f0ec;
-}
-.mw.sm-improve {
-  background: #fde1dc;
-}
-.mw.sm-uncertain {
-  background: #eef0ed;
-}
-.mw.sm-first {
-  border-top-left-radius: 8px;
-  border-bottom-left-radius: 8px;
-}
-.mw.sm-last {
-  border-top-right-radius: 8px;
-  border-bottom-right-radius: 8px;
-}
 .mw.is-selected {
-  box-shadow: inset 0 -0.55em 0 #c9f36a99;
-}
-.sm-tag {
-  position: absolute;
-  top: -1.05em;
-  left: 0;
-  font-family: "Avenir Next", "Hiragino Sans", sans-serif;
-  font-size: 0.46em;
-  font-weight: 850;
-  line-height: 1;
-  padding: 2px 5px;
-  border-radius: 999px;
-  color: #fff;
-  background: var(--teal);
-}
-.sm-improve .sm-tag {
-  background: var(--coral);
-}
-.sm-uncertain .sm-tag {
-  background: #8a95a3;
-}
-.link-arc {
-  display: inline-block;
-  width: 0.5em;
-  text-align: center;
-  color: var(--teal);
-  font-weight: 700;
-  transform: translateY(0.35em);
+  box-shadow: inset 0 -0.55em 0 #f7dc9a;
 }
 .marked-hint,
 .marked-footnote {
@@ -461,8 +307,7 @@
 .mark-detail-facts .fact-unclear {
   border-color: #f0a23b;
 }
-.mark-detail-facts .fact-missing,
-.mark-detail-facts .fact-sound-improve {
+.mark-detail-facts .fact-missing {
   border-color: var(--coral);
 }
 .mark-detail-facts .fact-prosody,
@@ -527,21 +372,9 @@
   opacity: 0.45;
   cursor: not-allowed;
 }
-.shadoten-feedback-item .compare-buttons {
-  margin: 14px 0 4px;
-}
-
-/* ---- 練習画面：前回言えなかった語 ---- */
-.script-copy button.was-missed {
-  text-decoration: underline dotted var(--coral);
-  text-decoration-thickness: 2px;
-  text-underline-offset: 6px;
-}
-
 @media (max-width: 640px) {
   .review-summary-card,
-  .marked-script-card,
-  .previous-results-card {
+  .marked-script-card {
     padding: 18px;
   }
   .rate-ring {
@@ -549,211 +382,123 @@
     width: 84px;
     height: 84px;
   }
-  .review-tabs button {
-    font-size: 0.74rem;
-  }
 }
 
-/* ------------------------------------------------------------------ 添削画面（シャドーイング添削の形式） */
-.sd-feedback {
-  --sd-teal: #2fb3bb;
-  --sd-teal-soft: #e3f5f6;
-  --sd-good-bg: #f0f6f8;
-  --sd-red: #f4473a;
-  --sd-red-soft: #fde6e4;
-  --sd-red-bg: #fdeceb;
-  --sd-red-strong: #ec9d98;
-  background: #fff;
-  min-height: 100vh;
-  padding-bottom: calc(190px + env(safe-area-inset-bottom));
-  color: #222;
+/* ------------------------------------------------------------------ 振り返りのメモ
+   色はアプリの紺（聞こえた語句）と琥珀（次にそろえる語句）。語句はノートの見出しのように1行で見せる */
+.take-page, .practice-notes {
+  --note-heard: #24406b;
+  --note-heard-soft: #e9eef6;
+  --note-next: #9a5b00;
+  --note-next-soft: #fdf1da;
+  /* 共通の部品（再現率・聴き比べ・いちばん意識すること）も、この2色にそろえる */
+  --teal: var(--note-heard);
+  --teal-dark: var(--note-heard);
+  --teal-soft: var(--note-heard-soft);
+  --coral: #c27a10;
+  --coral-soft: var(--note-next-soft);
 }
-.sd-topbar {
-  position: sticky;
-  top: 0;
-  z-index: 30;
-  background: #f7f7f7;
-  border-bottom: 1px solid #dedede;
-  padding: 12px max(14px, env(safe-area-inset-left));
+.take-page {
+  background: #f6f5f1; color: var(--ink); min-height: 100vh;
+  padding-bottom: calc(210px + env(safe-area-inset-bottom));
 }
-.sd-topbar button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--sd-teal);
-  font-size: 1.05rem;
-  font-weight: 500;
-  background: none;
-  border: 0;
-  padding: 4px 0;
+.take-top {
+  display: flex; align-items: center; gap: 14px;
+  padding: 16px max(18px, env(safe-area-inset-left));
+  background: var(--navy); color: #fff;
 }
-.sd-topbar svg { width: 24px; height: 24px; }
-.sd-content { max-width: 720px; margin: 0 auto; padding: 22px 20px 0; }
-.sd-meta { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 18px; }
-.sd-meta h1 { font-size: 1.3rem; font-weight: 700; margin: 6px 0 10px; display: flex; align-items: baseline; gap: 10px; }
-.sd-meta h1 small { font-size: 0.85rem; color: #888; font-weight: 400; }
-.sd-meta dl { display: flex; flex-wrap: wrap; gap: 4px 10px; margin: 0; font-size: 0.92rem; }
-.sd-meta dt { color: #999; }
-.sd-meta dd { margin: 0 14px 0 0; }
-.sd-coach-name { color: #2a7fc0; }
-.sd-avatar {
-  flex: none; width: 46px; height: 46px; border-radius: 50%;
-  display: grid; place-items: center;
-  background: linear-gradient(135deg, #39c0c7, #2a8fa0); color: #fff;
+.take-top button {
+  flex: none; display: grid; place-items: center; width: 40px; height: 40px;
+  border: 1px solid #ffffff40; border-radius: 12px; background: none; color: #fff;
 }
-.sd-avatar svg { width: 22px; height: 22px; }
-.sd-comment {
-  border: 1px solid #e2e2e2; border-radius: 14px; padding: 16px 18px;
-  line-height: 2; font-size: 0.97rem; margin-bottom: 18px;
-}
-.sd-comment p { margin: 0; white-space: pre-wrap; }
-.sd-tabs {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
-  background: #f2f2f2; border-radius: 999px; padding: 4px; margin-bottom: 18px;
-}
-.sd-tabs button {
-  border: 0; background: none; border-radius: 999px; padding: 9px 0;
-  font-weight: 700; color: #333; font-size: 0.98rem;
-}
-.sd-tabs button.is-active { background: var(--sd-teal); color: #fff; }
+.take-top button svg { width: 20px; height: 20px; }
+.take-top div { flex: 1; min-width: 0; }
+.take-top small { display: block; font-size: 0.74rem; color: #c3cddb; }
+.take-top strong { font-size: 1.08rem; }
+.take-top time { font-size: 0.74rem; color: #c3cddb; white-space: nowrap; }
+.take-content { max-width: 720px; margin: 0 auto; padding: 20px 18px 0; display: grid; gap: 18px; }
+.take-content > * { min-width: 0; }
+.take-summary { padding: 4px 2px; }
+.take-summary small { font-size: 0.74rem; font-weight: 800; color: var(--note-heard); }
+.take-summary p { margin: 6px 0 0; line-height: 1.9; font-size: 0.97rem; white-space: pre-wrap; }
 
-.correction-section {
-  border: 1px solid #e3e3e3; border-radius: 14px; overflow: hidden; margin-bottom: 18px;
+.note-group { display: grid; gap: 12px; }
+.note-group > header h2 { margin: 0; font-size: 1.06rem; }
+.note-group > header p { margin: 2px 0 0; font-size: 0.8rem; color: var(--ink-soft); }
+.note-group.is-heard { --note: var(--note-heard); --note-soft: var(--note-heard-soft); }
+.note-group.is-next { --note: var(--note-next); --note-soft: var(--note-next-soft); }
+.note-card {
+  background: #fff; border-radius: 6px 16px 16px 6px; border-left: 5px solid var(--note);
+  padding: 16px 18px; box-shadow: 0 3px 14px #1a29370d;
 }
-.correction-section-head {
-  width: 100%; display: flex; justify-content: space-between; align-items: center;
-  background: #fff; border: 0; padding: 14px 18px; font-size: 1.15rem; font-weight: 700;
-  border-bottom: 1px solid #e3e3e3;
+.note-phrase {
+  margin: 0; display: flex; align-items: baseline; gap: 10px;
+  font-family: Georgia, "Times New Roman", serif; font-size: 1.22rem; font-weight: 700; line-height: 1.4;
 }
-.correction-section.is-good .correction-section-head { color: var(--sd-teal); }
-.correction-section.is-development .correction-section-head { color: var(--sd-red); }
-.correction-caret {
-  width: 0; height: 0; border-left: 8px solid transparent; border-right: 8px solid transparent;
-  border-top: 9px solid currentColor; transition: transform 0.15s;
+.note-no {
+  flex: none; font-family: "Avenir Next", "Hiragino Sans", sans-serif;
+  font-size: 0.72rem; font-weight: 800; color: var(--note);
+  background: var(--note-soft); border-radius: 6px; padding: 2px 8px;
 }
-.correction-caret.is-open { transform: rotate(180deg); }
-.correction-entry { padding: 18px 20px; border-bottom: 1px solid #fff; }
-.correction-entry:last-child { border-bottom: 0; }
-.correction-entry.is-good { background: var(--sd-good-bg); }
-.correction-entry.is-development { background: var(--sd-red-bg); }
-.correction-entry-badges { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
-.kind-badge {
-  display: inline-flex; align-items: center; gap: 5px; border-radius: 999px;
-  padding: 3px 14px 3px 10px; color: #fff; font-weight: 700; font-size: 0.88rem;
-}
-.kind-badge svg { width: 16px; height: 16px; }
-.kind-badge.is-good { background: var(--sd-teal); }
-.kind-badge.is-development { background: var(--sd-red); }
-.improved-badge, .continued-badge {
-  border-radius: 999px; padding: 2px 12px; font-size: 0.82rem; font-weight: 700; background: #fff;
-}
-.improved-badge { border: 1.5px solid var(--sd-teal); color: var(--sd-teal); }
-.continued-badge { border: 1.5px solid var(--sd-red); color: var(--sd-red); }
-.correction-entry-phrase { font-size: 1.08rem; margin: 4px 0 8px; }
-.correction-empty { color: #666; font-size: 0.92rem; margin: 6px 0 14px; }
-.correction-entry-comment { line-height: 1.9; font-size: 0.95rem; margin: 0 0 8px; color: #333; }
-.correction-entry .compare-buttons,
-.correction-popover .compare-buttons { margin-top: 6px; }
-
-.sd-more { margin: 6px 0 24px; border-top: 1px solid #eee; padding-top: 10px; }
-.sd-more > summary { cursor: pointer; color: #666; font-size: 0.9rem; padding: 8px 0; }
-.sd-more[open] > summary { margin-bottom: 10px; }
-.sd-more > section, .sd-more > div { margin-bottom: 14px; }
-.heard-transcript small { color: #888; }
-
-/* スクリプトタブ */
-.correction-script { position: relative; padding-bottom: 240px; }
-.correction-script-text { font-size: 1.28rem; line-height: 2; margin: 0; }
-.cs-mark {
-  color: inherit; border-radius: 4px; padding: 2px 3px; cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-.cs-mark.join-next { border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: 0; }
-.cs-mark.join-next + .cs-mark { border-top-left-radius: 0; border-bottom-left-radius: 0; padding-left: 0; }
-.cs-mark.is-good { background: var(--sd-teal-soft); }
-.cs-mark.is-development { background: var(--sd-red-soft); }
-.cs-mark.is-good.is-selected { background: var(--sd-teal); }
-.cs-mark.is-development.is-selected { background: var(--sd-red-strong); }
-.correction-script-translation { color: #666; line-height: 1.9; margin-top: 14px; }
-.correction-script-hint { color: #999; font-size: 0.85rem; margin-top: 16px; }
-.correction-popover {
-  position: absolute; left: -6px; right: -6px; z-index: 5;
-  border-radius: 12px; padding: 18px 20px 14px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
-}
-.correction-popover.is-good { background: var(--sd-good-bg); }
-.correction-popover.is-development { background: var(--sd-red-bg); }
-.correction-popover .correction-entry-comment { margin-top: 12px; }
-.correction-popover-close {
-  position: absolute; top: 8px; right: 10px; border: 0; background: none;
-  font-size: 1.3rem; color: #999; line-height: 1;
+.note-card .sound-guide-result { background: var(--note-soft); }
+.note-observation { margin: 8px 0; font-size: 0.94rem; line-height: 1.8; }
+.note-empty {
+  margin: 0; padding: 14px 16px; border: 1px dashed var(--line); border-radius: 12px;
+  color: var(--ink-soft); font-size: 0.9rem;
 }
 
-/* 下部の固定エリア */
-.sd-dock {
+.take-more { border-top: 1px solid var(--line); padding-top: 8px; }
+.take-more > summary { cursor: pointer; padding: 8px 0; font-size: 0.9rem; font-weight: 700; color: var(--ink-soft); }
+.take-more > section, .take-more > div { margin-top: 14px; }
+.heard-transcript small { color: var(--ink-soft); }
+
+.take-dock {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
-  background: rgba(250, 250, 250, 0.97); border-top: 1px solid #e3e3e3;
+  background: #fff; border-top: 1px solid var(--line); box-shadow: 0 -6px 18px rgba(19, 34, 56, 0.06);
   padding: 10px max(16px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
 }
-.sd-dock > * { max-width: 720px; margin-left: auto; margin-right: auto; }
-.sd-dock-actions { display: grid; grid-template-columns: 1fr 2.6fr; gap: 12px; margin-top: 10px; }
-.sd-dock-actions button { height: 52px; border-radius: 12px; font-weight: 700; }
+.take-dock > * { max-width: 720px; margin-left: auto; margin-right: auto; }
+.take-dock > p { margin-top: 0; margin-bottom: 0; font-size: 0.72rem; font-weight: 700; color: var(--ink-soft); }
+.take-dock-actions { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.take-dock-actions button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 36px; border: 0; background: none; color: var(--ink-soft); font-weight: 700; font-size: 0.86rem;
+}
+.take-dock-actions .take-again { min-height: 50px; border-radius: 999px; background: var(--navy); color: #fff; font-size: 0.96rem; }
+.take-dock-actions .take-again svg { width: 18px; height: 18px; }
+.app-root:has(.take-dock) .global-toast { bottom: calc(210px + env(safe-area-inset-bottom)); }
 .recording-player { display: flex; align-items: center; gap: 12px; }
 .recording-player audio { display: none; }
 .recording-player-toggle {
-  border: 0; background: none; color: var(--sd-teal); padding: 4px; display: grid; place-items: center;
+  flex: none; display: grid; place-items: center; width: 42px; height: 42px;
+  border: 0; border-radius: 50%; background: var(--navy); color: #fff;
 }
-.recording-player-toggle svg { width: 30px; height: 30px; fill: currentColor; }
-.recording-player-toggle:disabled { color: #bbb; }
-.recording-player-time { font-variant-numeric: tabular-nums; color: #444; min-width: 3.2em; }
-.recording-player input[type="range"] { flex: 1; accent-color: var(--sd-teal); }
-.sd-seek { display: flex; align-items: center; gap: 14px; color: #666; font-variant-numeric: tabular-nums; }
-.sd-seek > span { min-width: 3em; }
-.sd-seek > span:last-child { text-align: right; }
-.sd-controls { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding: 0 6px; }
-.sd-controls button {
-  position: relative; border: 0; background: none; color: #555; display: grid; place-items: center;
-  width: 48px; height: 48px;
+.recording-player-toggle svg { width: 18px; height: 18px; fill: currentColor; }
+.recording-player-toggle:disabled { background: #c9ced6; }
+.recording-player-time { font-variant-numeric: tabular-nums; font-size: 0.82rem; color: var(--ink-soft); min-width: 3em; }
+.recording-player input[type="range"] { flex: 1; min-width: 0; accent-color: var(--navy); }
+
+/* 練習の前に読むメモ */
+.practice-shell:has(.practice-notes) { padding-bottom: env(safe-area-inset-bottom); }
+.practice-notes { max-width: 720px; margin: 0 auto; padding: 22px 18px 40px; display: grid; gap: 18px; }
+.practice-notes > * { min-width: 0; }
+.practice-notes-head h1 { margin: 4px 0 6px; font-size: 1.4rem; }
+.practice-notes-head p:last-child { margin: 0; color: var(--ink-soft); font-size: 0.9rem; line-height: 1.8; }
+.practice-notes-more > summary { cursor: pointer; padding: 8px 0; font-size: 0.9rem; font-weight: 700; color: var(--ink-soft); }
+.practice-notes-more .note-group { margin-top: 8px; }
+.practice-notes-actions { display: grid; gap: 6px; }
+.practice-notes-actions button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; font-weight: 700;
 }
-.sd-controls button svg { width: 34px; height: 34px; stroke-width: 1.6; }
-.sd-controls button small { position: absolute; font-size: 0.7rem; font-weight: 700; top: 18px; }
-.sd-controls .sd-play {
-  width: 66px; height: 66px; border-radius: 50%; background: var(--sd-teal); color: #fff;
+.practice-notes-start { min-height: 54px; border-radius: 999px; background: var(--navy); color: #fff; font-size: 1rem; }
+.practice-notes-start svg { width: 18px; height: 18px; }
+.practice-notes-link { min-height: 40px; background: none; color: var(--ink-soft); font-size: 0.88rem; }
+.practice-notes-back {
+  justify-self: start; display: inline-flex; align-items: center; gap: 4px;
+  min-height: 40px; padding: 0 14px 0 8px; margin-bottom: 12px;
+  border: 1px solid var(--line); border-radius: 999px; background: #fff; color: var(--ink); font-size: 0.86rem; font-weight: 700;
 }
-.sd-controls .sd-play svg { width: 30px; height: 30px; }
-.sd-controls .sd-en {
-  border-radius: 6px; width: 40px; height: 36px; background: #bdbdbd; color: #fff; font-weight: 800; font-size: 0.85rem;
-}
-.sd-controls .sd-en.is-active { background: var(--sd-teal); }
-.sd-controls .sd-ab {
-  font-weight: 800; font-size: 0.85rem; border: 2px solid #555; border-radius: 8px; width: 46px; height: 32px;
-}
-.sd-controls .sd-ab.is-active { border-color: var(--sd-teal); color: var(--sd-teal); }
-.sd-meta h1 { flex-wrap: wrap; line-height: 1.35; }
-.sd-meta h1 small { white-space: nowrap; }
-.sd-meta dd, .sd-meta dt { white-space: nowrap; }
-.sd-dock-actions .primary-cta { background: var(--sd-teal); color: #fff; border: 0; }
-.sd-dock-actions button[data-variant="outline"], .sd-dock-actions button:first-child { background: #fff; border: 1px solid #ddd; color: #222; }
-.correction-entry .compare-buttons button, .correction-popover .compare-buttons button {
-  padding: 5px 11px; font-size: 0.8rem; min-height: 0;
-}
-.correction-entry .compare-buttons svg, .correction-popover .compare-buttons svg { width: 14px; height: 14px; }
-.recording-player input[type="range"] {
-  -webkit-appearance: none; appearance: none; height: 4px; border-radius: 2px; background: #ddd;
-}
-.recording-player input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none; width: 26px; height: 26px; border-radius: 50%; background: #fff;
-  box-shadow: 0 1px 4px rgba(0,0,0,0.3);
-}
-.recording-player input[type="range"]::-moz-range-thumb {
-  width: 26px; height: 26px; border-radius: 50%; background: #fff; border: 0; box-shadow: 0 1px 4px rgba(0,0,0,0.3);
-}
-.sd-feedback .sd-dock { background: #fafafa; }
-.sd-feedback .sd-dock .sd-dock-actions .primary-cta { background: var(--sd-teal); color: #fff; border-radius: 12px; box-shadow: none; }
-.sd-feedback .sd-dock .sd-dock-actions button:first-child { background: #fff; border-radius: 12px; }
-.sd-feedback .sd-dock .sd-dock-actions .primary-cta { background: var(--sd-teal) !important; border-radius: 12px !important; }
-.sd-feedback .compare-buttons { gap: 6px; }
-.sd-feedback .compare-buttons button { min-height: 32px; padding: 0 10px; font-size: 0.74rem; gap: 4px; }
+.practice-notes-back svg { width: 18px; height: 18px; }
 
 /* ------------------------------------------------------------------ 練習画面：下部に固定した再生バー */
 .practice-shell { padding-bottom: calc(196px + env(safe-area-inset-bottom)); }
@@ -803,50 +548,26 @@
 .practice-dock-controls .practice-dock-ab.is-active small { color: var(--teal); }
 .practice-dock .record-cta { width: 100%; margin-top: 8px; min-height: 46px; }
 
-/* ------------------------------------------------------------------ マーカー箇所の読み（カタカナ） */
-.phrase-kana {
-  display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 6px;
-  background: rgba(47, 179, 187, 0.12); color: #1f7f86;
-  font-size: 0.86em; font-weight: 700; line-height: 1.6; vertical-align: baseline;
-}
-.correction-entry.is-development .phrase-kana { background: rgba(244, 71, 58, 0.1); color: #c2372c; }
+/* ------------------------------------------------------------------ 単語ごとの記録の読み（カタカナ） */
 .mw-kana {
   margin-left: 4px; padding: 0 5px; border-radius: 5px;
   background: #f0ecfb; color: #5b46b0;
   font-family: system-ui, sans-serif; font-size: 0.68em; font-weight: 700; white-space: nowrap;
 }
-/* 指摘箇所の直下に、正しい発音を [ ] で表示する */
-.phrase-stack {
-  /* 英語の幅だけを占め、カタカナは下の行間に重ねる（長い読みでも文中に空白を作らない）。
-     ベースラインは英語の行のまま。下の余白はカタカナの高さ分（画面側で実測して上書き）。 */
-  position: relative; display: inline-block; vertical-align: baseline;
-  white-space: nowrap;
-}
-.phrase-stack.has-kana { padding-bottom: 1.25em; }
-.phrase-stack-en { white-space: nowrap; }
-.phrase-stack-kana {
-  position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
-  line-height: 1.3; color: #1f7f86;
-  font-family: system-ui, sans-serif; font-size: 0.82em; font-weight: 700;
-  white-space: nowrap; letter-spacing: 0.02em;
-}
-.correction-entry.is-development .phrase-stack-kana { color: #c2372c; }
-
 /* 正しい発音・音のしくみ・意識すること（語句ごとに固定） */
 .sound-guide { margin: 6px 0 10px; font-size: 0.93rem; line-height: 1.75; color: #333; }
 .sound-guide dt {
-  margin: 10px 0 2px; font-size: 0.78rem; font-weight: 700; color: #1f7f86;
+  margin: 10px 0 2px; font-size: 0.78rem; font-weight: 700; color: #24406b;
 }
 .sound-guide dd { margin: 0; }
 .sound-guide-kana { font-size: 1.08rem; font-weight: 700; color: #222; }
 .sound-guide ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
 .sound-guide li b {
   display: inline-block; margin-right: 6px; padding: 0 7px; border-radius: 4px;
-  background: rgba(31, 127, 134, 0.12); color: #1f7f86; font-size: 0.76rem; line-height: 1.7;
+  background: #e9eef6; color: #24406b; font-size: 0.76rem; line-height: 1.7;
 }
 .sound-guide-result {
-  margin: 0 0 8px; padding-top: 8px; border-top: 1px dashed rgba(0, 0, 0, 0.14);
+  margin: 0 0 8px; padding: 7px 12px; border-radius: 8px; background: #f1f3f6;
   font-size: 0.9rem; line-height: 1.7; color: #444;
 }
-.correction-popover-phrase { margin: 10px 0 0; font-weight: 700; }
 .mark-detail .sound-guide { margin-top: 10px; }

@@ -1,5 +1,4 @@
-import { THEME_BY_ID } from "../data/themes";
-import { FOCUS_CATEGORY_LABELS } from "./labels";
+import { countStreak, fromDateKey, groupByDay, listAttempts } from "./studyCalendar.js";
 
 export const normalizePhrase = (e) =>
   e
@@ -110,175 +109,21 @@ export const getThemeStatusLabel = (e, t) => {
   return e.progress[t]?.mastered ? `修了` : n > 0 ? `${n}/4` : `未着手`;
 };
 
-export const averageScore = (e) =>
-  (e.accuracy + e.fluency + e.completeness + e.prosody) / 4;
-
-export const startOfDay = (e) => {
-  let t = new Date(e);
-  return (t.setHours(0, 0, 0, 0), t);
-};
-
-export const addDays = (e, t) => {
-  let n = new Date(e);
-  return (n.setDate(n.getDate() + t), n);
-};
-
-export const toDateKey = (e) =>
-  [
-    e.getFullYear(),
-    String(e.getMonth() + 1).padStart(2, `0`),
-    String(e.getDate()).padStart(2, `0`),
-  ].join(`-`);
-
-export const startOfWeek = (e) => {
-  let t = startOfDay(e),
-    n = (t.getDay() + 6) % 7;
-  return (t.setDate(t.getDate() - n), t);
-};
-
-export const categoryScore = (e, t) => {
-  switch (t) {
-    case `stress`:
-      return Math.round((e.scores.accuracy + e.scores.prosody) / 2);
-    case `linking`:
-    case `reduction`:
-    case `rhythm`:
-      return Math.round((e.scores.fluency + e.scores.prosody) / 2);
-    case `segmental`:
-      return e.scores.accuracy;
-    case `completeness`:
-      return e.scores.completeness;
-  }
-};
-
-export const computeStats = (e, t = new Date()) => {
-  let n = Object.entries(e.progress)
-      .flatMap(([e, t]) =>
-        t.attempts
-          .filter((e) => !e.isDemo)
-          .map((t) => ({
-            ...t,
-            themeId: e,
-          })),
-      )
-      .sort(
-        (e, t) =>
-          new Date(e.submittedAt).getTime() - new Date(t.submittedAt).getTime(),
-      ),
-    r = startOfWeek(t),
-    i = addDays(r, 7),
-    a = addDays(r, -7),
-    o = n.filter((e) => {
-      let t = new Date(e.submittedAt);
-      return t >= r && t < i;
-    }),
-    s = n.filter((e) => {
-      let t = new Date(e.submittedAt);
-      return t >= a && t < r;
-    }),
-    c = new Set(o.map((e) => toDateKey(new Date(e.submittedAt)))).size,
-    l = new Set(n.map((e) => toDateKey(new Date(e.submittedAt)))),
-    u = startOfDay(t);
-  l.has(toDateKey(u)) || (u = addDays(u, -1));
-  let d = 0;
-  for (; l.has(toDateKey(u));) ((d += 1), (u = addDays(u, -1)));
-  let f = Object.values(e.progress).flatMap((e) => {
-      let t = e.attempts
-        .filter((e) => !e.isDemo)
-        .slice()
-        .sort((e, t) => e.attemptNo - t.attemptNo);
-      return t
-        .slice(1)
-        .map((e, n) => averageScore(e.scores) - averageScore(t[n].scores));
-    }),
-    p =
-      f.length > 0 ? Math.round(f.reduce((e, t) => e + t, 0) / f.length) : null,
-    m = n
-      .flatMap((e) => e.feedback)
-      .filter((e) => e.status === `improved` || e.status === `resolved`),
-    h = new Map();
-  m.forEach((e) => {
-    h.set(e.category, (h.get(e.category) ?? 0) + 1);
-  });
-  let g = [...h.entries()]
-      .sort((e, t) => t[1] - e[1])
-      .map(([e, t]) => [FOCUS_CATEGORY_LABELS[e], t]),
-    _ = Object.entries(e.progress).filter(
-      ([e, t]) => !!THEME_BY_ID[e] && t.attempts.some((e) => !e.isDemo),
-    ),
-    v = _.length,
-    y = _.filter(
-      ([, e]) => e.attempts.filter((e) => !e.isDemo).length >= 4,
-    ).length,
-    ee = v > 0 ? Math.round((y / v) * 100) : 0,
-    te = n.at(-1) ?? null,
-    b = _.slice().sort(([, e], [, t]) => {
-      let n = Math.max(
-        ...e.attempts.map((e) => new Date(e.submittedAt).getTime()),
-      );
-      return (
-        Math.max(...t.attempts.map((e) => new Date(e.submittedAt).getTime())) -
-        n
-      );
-    })[0],
-    x = b ? (THEME_BY_ID[b[0]] ?? null) : null,
-    S = b
-      ? b[1].attempts
-          .filter((e) => !e.isDemo)
-          .slice()
-          .sort((e, t) => e.attemptNo - t.attemptNo)
-          .slice(-4)
-      : [],
-    C = new Map();
-  n.forEach((e) => {
-    new Set(e.feedback.map((e) => e.category)).forEach((t) => {
-      let n = C.get(t) ?? [];
-      (n.push(categoryScore(e, t)), C.set(t, n));
-    });
-  });
-  let ne = [
-    `stress`,
-    `rhythm`,
-    `linking`,
-    `reduction`,
-    `segmental`,
-    `completeness`,
-  ]
-    .filter((e) => C.has(e))
-    .map((e) => {
-      let t = C.get(e) ?? [],
-        n = Math.round(t.reduce((e, t) => e + t, 0) / t.length);
-      return {
-        category: e,
-        label: FOCUS_CATEGORY_LABELS[e],
-        value: n,
-        status: n >= 80 ? `安定` : n >= 65 ? `改善中` : `重点`,
-      };
-    })
-    .slice(0, 4);
+/** ホームと学習実績で使う集計。日数の数え方は studyCalendar.js にまとめてある。 */
+export const computeStats = (store, today) => {
+  const allAttempts = listAttempts(store.progress);
+  const days = groupByDay(allAttempts);
   return {
-    allAttempts: n,
-    currentWeekAttempts: o,
-    previousWeekAttempts: s,
-    weeklyStudyDays: c,
-    streak: d,
-    averageImprovement: p,
-    resolvedCount: m.length,
-    resolvedBreakdown: g,
-    attemptedThemeCount: v,
-    completedThemeCount: y,
-    completionRate: ee,
-    latestAttempt: te,
-    trendTheme: x,
-    trendAttempts: S,
-    focusStats: ne,
+    allAttempts,
+    latestAttempt: allAttempts.at(-1) ?? null,
+    days,
+    streak: countStreak(days, today),
     todayLabel: new Intl.DateTimeFormat(`en-US`, {
       weekday: `long`,
       month: `long`,
       day: `numeric`,
-      timeZone: `Asia/Tokyo`,
     })
-      .format(t)
+      .format(fromDateKey(today))
       .toUpperCase(),
   };
 };
@@ -299,17 +144,16 @@ export const buildDemoFeedback = (e, t) => {
       return {
         id: `${e.id}-${t}-good-${n}`,
         type: `GOOD`,
-        status: t > 1 && n === 0 ? `improved` : `new`,
         targetText: i.phrase,
         category: i.category,
         label: i.label,
         comment:
           n === 0
-            ? `${i.label}を捉え、お手本に近い強弱で発話できていらっしゃいました。${t > 1 ? `改善ポイントクリアです。` : ``}`
-            : `${i.label}を意識し、句の中心の語を聞き取りやすく発話できていらっしゃいました。`,
+            ? `${i.label}を捉え、お手本に近い強弱で発話できていました。`
+            : `${i.label}を意識し、句の中心の語を聞き取りやすく発話できていました。`,
         observation:
           n === 0
-            ? `お手本に近い強弱で、意味のまとまりが前回より明瞭になりました。`
+            ? `お手本に近い強弱で、意味のまとまりがはっきり聞こえます。`
             : `句の中心となる語が聞き取りやすく、全体の流れを崩さず発話できています。`,
         action: `今の音の形を保ったまま、前後の句と一息でつなげます。`,
         drill: `${i.phrase} をゆっくり2回 → 通常速度で3回`,
@@ -320,7 +164,6 @@ export const buildDemoFeedback = (e, t) => {
       return {
         id: `${e.id}-${t}-improve-${i}`,
         type: `IMPROVE`,
-        status: i === 0 && t > 1 ? `continued` : `new`,
         targetText: a.phrase,
         category: a.category,
         label: a.label,

@@ -77,7 +77,6 @@ before(async () => {
     }
     assert.equal(new URL(url).host, "api.anthropic.com");
     assert.equal(path, "/v1/messages");
-    const isFeedback = "scores" in body.output_config.format.schema.properties;
     const item = (type, targetText, extra) => ({
       type,
       phraseId: idOf(targetText),
@@ -86,32 +85,22 @@ before(async () => {
       observation: "o",
       ...extra,
     });
-    const content =
-      isFeedback
-        ? {
-            scores: { accuracy: 81.4, fluency: 70, completeness: 140, prosody: 66 },
-            coachComment: "講評",
-            nextFocus: { phraseId: idOf("and move forward together"), label: "連結" },
-            feedback: [
-              item("GOOD", "the same destination"),
-              item("GOOD", "we need today"), // IMPROVE と同じ語句 → 改善ポイントを優先
-              { ...item("GOOD", "the same destination"), phraseId: 999 }, // 一覧にない番号
-              item("IMPROVE", "we need today"),
-              item("IMPROVE", "and move forward together"), // 根拠なし
-            ],
-            wordMarks: [
-              { targetText: "same destination", issue: "stress", note: "n" },
-              { targetText: "not in script", issue: "unclear", note: "x" },
-            ],
-            previousResults: [],
-          }
-        : {
-            soundMarks: [
-              { phraseId: idOf("on the route"), feature: "reduction", status: "good" },
-              // 一覧にその音声変化がない語句を選んだ場合
-              { phraseId: idOf("We may disagree"), feature: "flap", status: "good" },
-            ],
-          };
+    const content = {
+      scores: { accuracy: 81.4, fluency: 70, completeness: 140, prosody: 66 },
+      coachComment: "講評",
+      nextFocus: { phraseId: idOf("and move forward together"), label: "連結" },
+      feedback: [
+        item("GOOD", "the same destination"),
+        item("GOOD", "we need today"), // IMPROVE と同じ語句 → 改善ポイントを優先
+        { ...item("GOOD", "the same destination"), phraseId: 999 }, // 一覧にない番号
+        item("IMPROVE", "we need today"),
+        item("IMPROVE", "and move forward together"), // 根拠なし
+      ],
+      wordMarks: [
+        { targetText: "same destination", issue: "stress", note: "n" },
+        { targetText: "not in script", issue: "unclear", note: "x" },
+      ],
+    };
     if (claudeReply) return claudeReply(body, init);
     return reply(claudeMessage(JSON.stringify(content)));
   };
@@ -141,7 +130,6 @@ test("3段階の解析が通り、結果が整えられる", async () => {
     audio,
     themeId: theme.id,
     duration: "20",
-    attemptNo: "1",
   });
   assert.equal(first.status, 200, JSON.stringify(first.body));
   assert.ok(first.body.ticket && first.body.expiresAt > Date.now());
@@ -178,34 +166,47 @@ test("3段階の解析が通り、結果が整えられる", async () => {
   assert.equal(a.wordMarks.length, 1, "英文にない書き込みは除く");
   assert.ok(a.words.length > 10);
 
-  const sounds = await post({ stage: "sounds", ticket: first.body.ticket });
-  assert.equal(sounds.status, 200);
-  assert.deepEqual(sounds.body.soundMarks, [
-    { targetText: "the", start: 4, end: 4, feature: "reduction", status: "good" },
-  ]);
-  const schema = calls.at(-1).body.output_config.format.schema;
-  assert.deepEqual(schema.required, ["soundMarks"], "画面に出さない評価は AI に作らせない");
 });
 
-test("更新の前から開いたままの画面でも、提出を完了できる", async () => {
-  const { body } = await post({ stage: "sounds", ticket: await newTicket() });
-  // 前の画面は、5種類の判定がそろっていないと提出を失敗にする
+test("過去の提出の内容を送られても、使わず、比較の結果も返さない", async () => {
+  const audio = new Blob([new Uint8Array(5000)], { type: "audio/wav" });
+  const { ticket } = (
+    await post({
+      stage: "audio",
+      audio,
+      themeId: theme.id,
+      attemptNo: "3",
+      previousPoints: JSON.stringify([
+        { targetText: "we need today", label: "前の指摘", observation: "PAST-NOTE" },
+      ]),
+    })
+  ).body;
+  assert.doesNotMatch(Buffer.from(ticket.split(".")[0], "base64url").toString(), /PAST-NOTE|previous|attemptNo/);
+  const { assessment } = (await post({ stage: "feedback", ticket })).body;
+  const { system, messages, output_config } = calls.at(-1).body;
+  assert.doesNotMatch(JSON.stringify([messages, output_config]), /PAST-NOTE|前回|回目|previous/);
+  assert.match(JSON.stringify(system), /過去の提出との比較.*書かない/);
+  assert.equal("previousResults" in assessment, false);
+  assert.ok(assessment.feedback.every((item) => !("status" in item)));
+});
+
+test("更新の前から開いたままの画面でも、AI を呼ばずに提出を完了できる", async () => {
+  const ticket = await newTicket();
+  const from = calls.length;
+  const { body } = await post({ stage: "sounds", ticket });
+  // 前の画面は、soundMarks の配列と、5種類の判定がそろっていないと提出を失敗にする
+  assert.deepEqual(body.soundMarks, []);
   assert.deepEqual(
-    body.soundChecks.map((c) => [c.feature, c.status]),
-    [
-      ["flap", "uncertain"],
-      ["linking", "uncertain"],
-      ["reduction", "good"],
-      ["elision", "uncertain"],
-      ["assimilation", "uncertain"],
-    ],
+    body.soundChecks.map((c) => `${c.feature}:${c.status}`),
+    ["flap:uncertain", "linking:uncertain", "reduction:uncertain", "elision:uncertain", "assimilation:uncertain"],
   );
+  assert.equal(calls.length, from);
 });
 
 test("同じ提出を取り直しても、AI の呼び出しは増えない", async () => {
   const jobId = createJobId();
   const audio = new Blob([new Uint8Array(5000)], { type: "audio/wav" });
-  const send = () => post({ stage: "audio", audio, themeId: theme.id, attemptNo: "1", jobId });
+  const send = () => post({ stage: "audio", audio, themeId: theme.id, jobId });
   const first = await send();
   const { ticket } = first.body;
   await post({ stage: "feedback", ticket, jobId });
@@ -292,10 +293,8 @@ test("1日2回を超えた提出と、録音のない採点の依頼は、AI に
     const jobId = createJobId();
     const { body } = await post({ stage: "audio", audio, themeId: theme.id, jobId, inviteCode });
     if (body.error) return body.error.code;
-    const parts = await Promise.all(
-      ["feedback", "sounds"].map((stage) => post({ stage, ticket: body.ticket, jobId, inviteCode })),
-    );
-    parts.forEach((p) => assert.ok(!p.body.error, JSON.stringify(p.body)));
+    const graded = await post({ stage: "feedback", ticket: body.ticket, jobId, inviteCode });
+    assert.ok(graded.body.assessment, JSON.stringify(graded.body));
     return body.ticket;
   };
   const ticket = await submit();
@@ -313,7 +312,7 @@ test("1日2回を超えた提出と、録音のない採点の依頼は、AI に
 
 const newTicket = async () => {
   const audio = new Blob([new Uint8Array(5000)], { type: "audio/wav" });
-  return (await post({ stage: "audio", audio, themeId: theme.id, attemptNo: "1" })).body.ticket;
+  return (await post({ stage: "audio", audio, themeId: theme.id })).body.ticket;
 };
 const withClaude = async (reply, run) => {
   claudeReply = reply;
@@ -330,10 +329,9 @@ test("録音は OpenAI だけに送り、Claude には文字だけを送る", as
   const from = calls.length;
   const ticket = await newTicket();
   await post({ stage: "feedback", ticket });
-  await post({ stage: "sounds", ticket });
   const sent = calls.slice(from);
   const claude = sent.filter((c) => c.host === "api.anthropic.com");
-  assert.equal(claude.length, 2);
+  assert.equal(claude.length, 1, "採点の呼び出しは1回だけ");
   claude.forEach((c) => {
     assert.equal(typeof c.body.messages[0].content, "string");
     assert.doesNotMatch(JSON.stringify(c.body), /input_audio|base64/);
@@ -380,7 +378,7 @@ test("Claude のエラーを、やり直せるものとキー・残高の問題�
   const ticket = await newTicket();
   const code = async (reply) => {
     const from = calls.length;
-    const { body } = await withClaude(reply, () => post({ stage: "sounds", ticket }));
+    const { body } = await withClaude(reply, () => post({ stage: "feedback", ticket }));
     assert.equal(calls.length - from, 1, "サーバー側では重ねてやり直さない");
     return body.error.code;
   };
@@ -398,8 +396,8 @@ test("途中で終わった Claude の答えは、JSON として読めても使�
   const ticket = await newTicket();
   for (const reason of ["refusal", "max_tokens", "schema_enforcement_failed"]) {
     const { body } = await withClaude(
-      () => Response.json(claudeMessage('{"soundMarks":[]}', reason)),
-      () => post({ stage: "sounds", ticket }),
+      () => Response.json(claudeMessage('{"feedback":[]}', reason)),
+      () => post({ stage: "feedback", ticket }),
     );
     assert.equal(body.error.code, "ai_failed", reason);
   }

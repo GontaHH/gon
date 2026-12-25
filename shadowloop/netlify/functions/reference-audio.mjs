@@ -10,6 +10,7 @@
 import { getStore } from "@netlify/blobs";
 import { THEME_BY_ID } from "../../src/data/themes.js";
 import { alignTranscript } from "../../src/lib/align.js";
+import { claimVoice } from "../lib/usage.mjs";
 
 const VOICE_VERSION = "v1";
 const OPENAI = "https://api.openai.com/v1";
@@ -113,6 +114,8 @@ export default async (req, context) => {
   }
   if (!env("OPENAI_API_KEY")) return new Response("Not configured", { status: 500 });
   try {
+    // だれでも呼べる入口なので、作り直しが続いても費用が増え続けないようにする
+    await claimVoice();
     const audio = await synthesize(theme);
     await store.set(key, audio).catch((err) => console.warn(`blobs write failed: ${err.message}`));
     return audioResponse(audio);

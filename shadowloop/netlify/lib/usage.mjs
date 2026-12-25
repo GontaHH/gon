@@ -1,12 +1,13 @@
 // 採点の回数・費用・同意を記録し、上限を超える提出を AI に送る前に止める。
 //
-// - 1人1日の回数（日本時間の0時で切り替え）。数えるのは、採点と音声変化の両方の結果が出た提出だけ。
+// - 1人1日の回数（日本時間の0時で切り替え）。数えるのは、採点の結果が出た提出だけ。
 //   提出中は枠を1つ押さえておき、失敗したら戻す。同じ提出（jobId）の取り直しは二重に数えない。
 // - アプリ全体の1か月の費用。AI を動かすたびに、失敗した分も含めて多めの見積もりを足す。
+// - お手本音声は招待コードなしで作れるため、アプリ全体で1か月に新しく作る本数。
 // - 記録できないときは採点しない（上限なしで費用が出るのを防ぐ）。
 //
 // 保存するのは、人の番号・提出の id・時刻・同意した時刻だけ。英文・録音・メールアドレスは保存しない。
-// 任意の環境変数: MONTHLY_BUDGET_YEN（既定 4000）
+// 任意の環境変数: MONTHLY_BUDGET_YEN（既定 5000）
 
 import { getStore } from "@netlify/blobs";
 import { ApiError } from "./errors.mjs";
@@ -21,9 +22,10 @@ const RUNS_PER_STAGE = 6;
 const ACTIVE_MS = 3 * 60 * 1000;
 const KEEP_DAYS = 60;
 /** 1回動かすごとに足す費用の見積もり（円）。実費の見込みより3〜4割多めにしてある */
-const STAGE_YEN = { audio: 5, feedback: 13, sounds: 7 };
+const STAGE_YEN = { audio: 5, feedback: 13 };
 const SUBMISSION_YEN = Object.values(STAGE_YEN).reduce((a, b) => a + b);
-const RESULT_STAGES = ["feedback", "sounds"];
+/** 1か月に新しく作るお手本音声の本数。課題は100本で、作った音声は保存して使い回す */
+const MONTHLY_VOICES = 120;
 /** 同意の文面を変えたら日付を変える（変える前の同意は無効になり、もう一度たずねる） */
 export const CONSENT_VERSION = "2026-12-25";
 
@@ -43,7 +45,7 @@ const budgetKey = (now) => `budget/${dayOf(now).slice(0, 7)}`;
 const consentKey = (member) => `consent/${member.id}`;
 
 export function monthlyBudget() {
-  const yen = Number(env("MONTHLY_BUDGET_YEN") || 4000);
+  const yen = Number(env("MONTHLY_BUDGET_YEN") || 5000);
   return Number.isFinite(yen) && yen >= 0 ? yen : 0; // 書き間違いのときは止める側に倒す
 }
 
@@ -81,9 +83,8 @@ async function guarded(run) {
   }
 }
 
-const isDone = (job) => RESULT_STAGES.every((stage) => job.done.includes(stage));
 const isActive = (job, now) => !job.failed && now - job.last < ACTIVE_MS;
-const isCounted = (job, now) => isDone(job) || isActive(job, now);
+const isCounted = (job, now) => job.done || isActive(job, now);
 
 /** 枠を1つ押さえて、この段階を動かしてよいかを決める。だめなら ApiError。 */
 function reserve(record, { member, jobId, stage, now }) {
@@ -92,8 +93,8 @@ function reserve(record, { member, jobId, stage, now }) {
   if (!job && stage !== "audio")
     throw new ApiError(409, "unknown_job", "提出の記録が見つかりません。もう一度提出してください。");
   const others = Object.entries(jobs).filter(([id]) => id !== jobId).map(([, j]) => j);
-  if (!(job && isDone(job)) && others.filter((j) => isCounted(j, now)).length >= member.dailyLimit) {
-    if (others.filter(isDone).length < member.dailyLimit)
+  if (!job?.done && others.filter((j) => isCounted(j, now)).length >= member.dailyLimit) {
+    if (others.filter((j) => j.done).length < member.dailyLimit)
       throw new ApiError(
         429,
         "in_progress",
@@ -114,7 +115,7 @@ function reserve(record, { member, jobId, stage, now }) {
   const runs = { ...job?.runs, [stage]: (job?.runs[stage] ?? 0) + 1 };
   if (runs[stage] > RUNS_PER_STAGE)
     throw new ApiError(429, "too_many_tries", "この録音の採点を終えられませんでした。もう一度録音してください。");
-  jobs[jobId] = { at: job?.at ?? now, last: now, failed: false, done: job?.done ?? [], runs };
+  jobs[jobId] = { at: job?.at ?? now, last: now, failed: false, done: job?.done ?? false, runs };
   return { jobs };
 }
 
@@ -139,7 +140,7 @@ export function meter(member, jobId, stage, clock = Date.now) {
   const settle = (ok) =>
     update(openStore(), key, (record) => {
       const job = record.jobs[jobId];
-      const next = ok ? { ...job, done: [...new Set([...job.done, stage])] } : { ...job, failed: true };
+      const next = ok ? { ...job, done: job.done || stage === "feedback" } : { ...job, failed: true };
       return { jobs: { ...record.jobs, [jobId]: next } };
     });
   return {
@@ -173,6 +174,17 @@ export function meter(member, jobId, stage, clock = Date.now) {
     },
   };
 }
+
+/** お手本音声を新しく1本作る前に呼ぶ。今月の本数を超えるか、記録できなければ ApiError。 */
+export const claimVoice = (now = Date.now()) =>
+  guarded((store) =>
+    update(store, `voice/${dayOf(now).slice(0, 7)}`, (record) => {
+      const made = record?.made ?? 0;
+      if (made >= MONTHLY_VOICES)
+        throw new ApiError(429, "voice_limit", "お手本音声を新しく作れる今月の本数に達しました。");
+      return { made: made + 1 };
+    }),
+  );
 
 /** 今日の残り回数 */
 export const remainingToday = (member, now = Date.now()) =>

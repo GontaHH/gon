@@ -59,13 +59,13 @@ test("途中結果の期限が切れたら、新しい jobId で1度だけ最初
       seen.push(`${stage}:${ticket ?? ""}`);
       if (ticket === "t0") throw Object.assign(new Error("期限切れ"), { code: "expired_ticket" });
       if (stage === "audio") return { ticket: "t1", expiresAt: Date.now() + 60000 };
-      return stage === "feedback" ? { assessment: { a: 1 } } : { soundMarks: [] };
+      return { assessment: { a: 1 } };
     },
     () => {},
   );
   assert.equal(result.a, 1);
   assert.notEqual(cache.jobId, "old");
-  assert.deepEqual(seen, ["feedback:t0", "sounds:t0", "audio:", "feedback:t1", "sounds:t1"]);
+  assert.deepEqual(seen, ["feedback:t0", "audio:", "feedback:t1"]);
 });
 
 test("callAnalyzeStage は、途中で切れた応答を通信切れとして扱う", async () => {

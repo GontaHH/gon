@@ -1,4 +1,4 @@
-// 添削スクリプト（単語ごとの書き込み）を組み立てる。
+// 単語ごとの記録を組み立てる。
 import { alignTranscript, findPhraseRange, scriptWords } from "./align.js";
 
 export const WORD_STATUS_LABELS = {
@@ -15,17 +15,9 @@ export const WORD_ISSUE_LABELS = {
   rhythm: "リズムが乱れている",
 };
 
-export const SOUND_MARK_SHORT = {
-  flap: "F",
-  linking: "連",
-  reduction: "弱",
-  elision: "脱",
-  assimilation: "同",
-};
-
 /**
  * AI の解析結果から、スクリプトの単語ごとの状態をまとめる。
- * @returns {{words:Array, rate:number, counts:object, soundMarks:Array}}
+ * @returns {{words:Array, rate:number, counts:object}}
  */
 export function buildReview(script, analysis) {
   const alignment = alignTranscript(
@@ -61,38 +53,16 @@ export function buildReview(script, analysis) {
     }
   });
 
-  const soundMarks = (analysis.soundMarks ?? [])
-    .map((mark) => {
-      const range = Number.isInteger(mark.start)
-        ? { start: mark.start, end: mark.end }
-        : findPhraseRange(script, mark.targetText);
-      return range
-        ? {
-            ...range,
-            feature: mark.feature,
-            status: mark.status,
-            targetText: mark.targetText,
-          }
-        : null;
-    })
-    .filter(Boolean)
-    // 重なる書き込みは先に出たものを優先
-    .filter(
-      (mark, index, list) =>
-        !list
-          .slice(0, index)
-          .some((other) => mark.start <= other.end && other.start <= mark.end),
-    );
-
   const counts = { ok: 0, unclear: 0, missing: 0, prosody: 0 };
   words.forEach((word) => (counts[word.status] += 1));
   const rate = words.length
     ? Math.round(((counts.ok + counts.prosody) / words.length) * 100)
     : 0;
-  return { words, rate, counts, soundMarks };
+  // soundMarks は使わない。前の版に戻したときに記録を開けるよう、空で残す
+  return { words, rate, counts, soundMarks: [] };
 }
 
-/** マイクなしプレビュー用の添削スクリプト（いくつかの語を崩した架空の結果）。 */
+/** マイクなしプレビュー用の記録（いくつかの語を崩した架空の結果）。 */
 export function buildDemoReview(theme, attemptNo) {
   const display = scriptWords(theme.script);
   const missEvery = Math.max(5, 11 - attemptNo * 2);
@@ -122,11 +92,6 @@ export function buildDemoReview(theme, attemptNo) {
       targetText: item.phrase.split(" ").slice(0, 2).join(" "),
       issue: index === 0 ? "stress" : "rhythm",
       note: index === 0 ? "中心の語をもう少し強く長く" : "語ごとに切れず一息で",
-    })),
-    soundMarks: focus.map((item, index) => ({
-      targetText: item.phrase.split(" ").slice(0, 2).join(" "),
-      feature: ["linking", "reduction", "elision"][index % 3],
-      status: index === 1 ? "improve" : "good",
     })),
   });
 }

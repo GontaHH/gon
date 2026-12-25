@@ -2,6 +2,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { memberFor } from "../netlify/lib/access.mjs";
 import {
+  claimVoice,
   cleanUpUsage,
   hasConsent,
   meter,
@@ -32,7 +33,7 @@ const run = async (jobId, stage, ok = true, who = member) => {
 };
 const grade = async (jobId = createJobId(now), who = member) => {
   await run(jobId, "audio", true, who);
-  await Promise.all([run(jobId, "feedback", true, who), run(jobId, "sounds", true, who)]);
+  await run(jobId, "feedback", true, who);
   return jobId;
 };
 const refused = (code) => (err) => err.code === code || assert.fail(`${err.code}: ${err.message}`);
@@ -68,7 +69,6 @@ test("0時をまたいで終わった提出は、始めた日の回数に入れ�
   await run(id, "audio");
   now += 20 * 1000;
   await run(id, "feedback");
-  await run(id, "sounds");
   assert.equal(await left(), 2);
   assert.equal(await remainingToday(member, NOON), 1);
 });
@@ -77,7 +77,6 @@ test("失敗した提出は回数を戻し、同じ録音の再提出で続き�
   const id = createJobId(now);
   await run(id, "audio");
   assert.equal(await left(), 1, "提出中は枠を押さえる");
-  await run(id, "sounds");
   await run(id, "feedback", false);
   assert.equal(await left(), 2);
   await run(id, "feedback");
@@ -116,8 +115,8 @@ test("失敗の繰り返しは、1日5つの提出・1段階6回で止める", a
   const id = createJobId(now);
   const other = { ...member, id: "invite-02" };
   await run(id, "audio", true, other);
-  for (let i = 0; i < 6; i += 1) await run(id, "sounds", false, other);
-  await assert.rejects(run(id, "sounds", true, other), refused("too_many_tries"));
+  for (let i = 0; i < 6; i += 1) await run(id, "feedback", false, other);
+  await assert.rejects(run(id, "feedback", true, other), refused("too_many_tries"));
 });
 
 test("録音を送っていない提出では採点できない", async () => {
@@ -126,16 +125,15 @@ test("録音を送っていない提出では採点できない", async () => {
 });
 
 test("アプリ全体の1か月の費用が上限に届いたら、新しい提出を断る。受け付けた分は最後まで採点する", async () => {
-  process.env.MONTHLY_BUDGET_YEN = "50";
+  process.env.MONTHLY_BUDGET_YEN = "36";
   const id = createJobId(now);
   await grade();
-  assert.equal(await spent(), 25);
+  assert.equal(await spent(), 18);
   await run(id, "audio", true, { ...member, id: "invite-02" });
   await assert.rejects(run(createJobId(now), "audio"), refused("budget_reached"));
   assert.equal(await left(), 1, "断られた分は回数に入らない");
   await run(id, "feedback", true, { ...member, id: "invite-02" });
-  await run(id, "sounds", true, { ...member, id: "invite-02" });
-  assert.equal(await spent(), 50);
+  assert.equal(await spent(), 36);
   now = Date.parse("2027-02-01T00:00:00+09:00");
   await grade();
 });
@@ -186,6 +184,17 @@ test("60日たった回数の記録だけを消し、同意と費用の合計は
   await grade();
   assert.equal(await cleanUpUsage(now), 1);
   assert.equal(await hasConsent(member), true);
-  assert.equal(await spent(), 25);
+  assert.equal(await spent(), 18);
   assert.equal(await left(), 1);
+});
+
+test("お手本音声を新しく作るのは、アプリ全体で月120本まで。記録できなければ作らない", async () => {
+  for (let i = 0; i < 120; i += 1) await claimVoice(now);
+  await assert.rejects(claimVoice(now), refused("voice_limit"));
+  assert.equal(await spent(), 0, "採点の費用の上限とは別に数える");
+  await claimVoice(Date.parse("2027-02-01T00:00:00+09:00"));
+  useStore(() => {
+    throw new Error("down");
+  });
+  await assert.rejects(claimVoice(now), refused("usage_unavailable"));
 });

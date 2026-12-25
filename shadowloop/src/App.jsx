@@ -4,11 +4,10 @@ import {
   ArrowRight,
   BookOpen,
   Bookmark,
-  ChartColumn,
+  CalendarDays,
   Check,
   ChevronDown,
   ChevronLeft,
-  ChevronRight,
   CircleAlert,
   CircleCheck,
   Clock3,
@@ -34,14 +33,11 @@ import {
   Square,
   Target,
   Trash2,
-  TrendingUp,
   Volume2,
   WandSparkles,
   X,
-  Zap,
 } from "lucide-react";
 import {
-  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -50,7 +46,6 @@ import {
 } from "react";
 import {
   BrandMark,
-  ClockIcon,
   RoundDots,
   ScoreStrip,
 } from "./components/common";
@@ -66,16 +61,16 @@ import {
 } from "./components/review";
 import { buildDemoReview, buildReview } from "./lib/review";
 import {
-  CorrectionScript,
-  CorrectionSection,
+  NoteGroup,
+  PracticeNotes,
   RecordingPlayer,
-} from "./components/correction";
+  TakeSummary,
+} from "./components/notes";
 import {
   deleteAllRecordings,
   loadRecording,
   saveRecording,
 } from "./lib/recordings";
-import { findPhraseRange } from "./lib/align";
 import {
   ensureRunning,
   getAudioContext,
@@ -94,11 +89,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./components/ui/dialog";
-import { GuideBody } from "./components/guide";
+import { HowToEntry, HowToPage } from "./components/howto";
 import { Input } from "./components/ui/input";
 import { Progress } from "./components/ui/progress";
 import { Slider } from "./components/ui/slider";
 import { Switch } from "./components/ui/switch";
+import { StudyCalendar, StudyWeek } from "./components/study";
 import {
   CATEGORIES,
   CATEGORY_COLORS,
@@ -107,12 +103,11 @@ import {
   THEME_BY_ID,
 } from "./data/themes";
 import { createJobId, runAnalysisPipeline, submitStage } from "./lib/api";
-import { guideFor, withGuide } from "./lib/pronunciation";
+import { withGuide } from "./lib/pronunciation";
+import { useToday } from "./lib/useToday";
 import { keepScreenOn } from "./lib/wakeLock";
-import {
-  FEEDBACK_STATUS_LABELS,
-  FOCUS_CATEGORY_LABELS,
-} from "./lib/labels";
+import { FOCUS_CATEGORY_LABELS } from "./lib/labels";
+import { savedFeedback } from "./lib/takes";
 import {
   LEGACY_STORE_KEY,
   MAX_RECORDING_SECONDS,
@@ -130,9 +125,6 @@ import {
   formatDateTime,
   getLatestAttempt,
   getThemeStatusLabel,
-  isSamePhrase,
-  normalizeWord,
-  phraseContext,
 } from "./lib/utils";
 
 function markRecordingUnavailable(store, themeId, attemptId) {
@@ -166,7 +158,8 @@ export default function ShadowingApp() {
     [levelFilter, setLevelFilter] = useState(`すべて`),
     [statusFilter, setStatusFilter] = useState(`すべて`),
     [scriptMode, setScriptMode] = useState(`en_ja`),
-    [selectedFeedbackId, setSelectedFeedbackId] = useState(null),
+    // 練習は「メモを読む（notes）」→「お手本を聴く（listen）」の2画面。評価とお手本の再生を同じ画面に出さない
+    [practiceStep, setPracticeStep] = useState(`notes`),
     [playhead, setPlayhead] = useState(0),
     [isPlaying, setIsPlaying] = useState(!1),
     [speed, setSpeed] = useState(0.9),
@@ -185,7 +178,6 @@ export default function ShadowingApp() {
     [assessProgress, setAssessProgress] = useState(0),
     [assessMessage, setAssessMessage] = useState(`音声を安全に準備しています`),
     [currentAttempt, setCurrentAttempt] = useState(null),
-    [feedbackTab, setFeedbackTab] = useState(`points`),
     [reviewAudio, setReviewAudio] = useState({}),
     // サーバーで作ったお手本音声（mp3）。Web Audio で鳴らす。読み込めなければブラウザの読み上げに切り替える
     [reference, setReference] = useState({
@@ -228,7 +220,8 @@ export default function ShadowingApp() {
     ),
     latestAttempt = getLatestAttempt(store, theme.id),
     themeAttempts = store.progress[theme.id]?.attempts ?? [],
-    stats = useMemo(() => computeStats(store), [store]),
+    today = useToday(),
+    stats = useMemo(() => computeStats(store, today), [store, today]),
     // 過去の記録も、語句・読み・解説は課題ごとに固定のものに置き換えて見せる
     latestFeedback = useMemo(
       () =>
@@ -237,6 +230,10 @@ export default function ShadowingApp() {
         ),
       [latestAttempt, theme.script],
     ),
+    showsPracticeNotes =
+      view === `practice` && practiceStep === `notes` && latestFeedback.length > 0,
+    // 評価が出ている画面では、お手本の音声を流さない
+    showsEvaluation = view === `feedback` || showsPracticeNotes,
     attemptCount = store.progress[themeId]?.attempts.length ?? 0,
     showToast = useCallback((e) => {
       (setToastMessage(e),
@@ -285,6 +282,7 @@ export default function ShadowingApp() {
           `assessing`,
           `feedback`,
           `progress`,
+          `howto`,
           `settings`,
         ].includes(t) && setView(t),
           n && THEME_BY_ID[n] && setThemeId(n));
@@ -309,7 +307,11 @@ export default function ShadowingApp() {
   let navigate = useCallback(
       (e, t) => {
         let n = t ?? themeId;
-        (t && setThemeId(t), setView(e), setMenuOpen(!1), setSubmitError(null));
+        (t && setThemeId(t),
+          setView(e),
+          setPracticeStep(`notes`),
+          setMenuOpen(!1),
+          setSubmitError(null));
         let r = [
           `detail`,
           `practice`,
@@ -336,6 +338,7 @@ export default function ShadowingApp() {
     }, []),
     startPlayback = useCallback(
       (t, n) => {
+        if (showsEvaluation) return;
         const loaded = referenceBufferRef.current;
         const ctx =
           loaded?.themeId === theme.id ? unlockAudioContext() : null;
@@ -405,9 +408,13 @@ export default function ShadowingApp() {
         loopEnd,
         speed,
         showToast,
+        showsEvaluation,
         store.settings.volume,
       ],
     );
+  useEffect(() => {
+    if (showsEvaluation) stopPlayback();
+  }, [showsEvaluation, stopPlayback]);
   (useEffect(() => {
     if (!isPlaying) return;
     let e = window.setInterval(() => {
@@ -449,8 +456,6 @@ export default function ShadowingApp() {
           setPlayhead(0),
           setLoopStart(null),
           setLoopEnd(null),
-          setSelectedFeedbackId(null),
-          setFeedbackTab(`points`),
           setScriptMode(attemptCount >= 2 ? `en` : `en_ja`));
       }, 0);
       return () => window.clearTimeout(e);
@@ -480,21 +485,6 @@ export default function ShadowingApp() {
         setLoopEnd(null),
         showToast(`区間リピートを解除しました。`));
     },
-    scriptFeedbackMap = useMemo(() => {
-      let e = (theme.script.match(/\S+/g) ?? []).map(normalizeWord),
-        t = new Map();
-      return (
-        latestFeedback.forEach((n) => {
-          let r = n.targetText.split(/\s+/).map(normalizeWord);
-          for (let i = 0; i <= e.length - r.length; i += 1)
-            if (r.every((t, n) => e[i + n] === t)) {
-              r.forEach((e, r) => t.set(i + r, n));
-              break;
-            }
-        }),
-        t
-      );
-    }, [theme.script, latestFeedback]),
     cleanupRecording = useCallback(() => {
       (recordTimerRef.current && window.clearInterval(recordTimerRef.current),
         countdownTimerRef.current &&
@@ -549,7 +539,7 @@ export default function ShadowingApp() {
       window.speechSynthesis.speak(warmup);
     }
   }
-  // 添削画面では、この回と前回の録音を端末内（IndexedDB）から読み込んで聴き比べに使う
+  // 振り返りでは、この回と前回の録音を端末内（IndexedDB）から読み込んで聴き比べに使う
   const shownAttempt =
     view === `feedback` ? (currentAttempt ?? latestAttempt) : null;
   const shownAttemptId = shownAttempt?.id ?? null;
@@ -743,7 +733,6 @@ export default function ShadowingApp() {
         const pastAttempts = (store.progress[theme.id]?.attempts ?? []).filter(
           (attempt) => !attempt.isDemo,
         );
-        const previousAttempt = pastAttempts.at(-1);
         const attemptNo = pastAttempts.length + 1;
         const scores = analysis?.scores ?? {
           accuracy: Math.min(92, 72 + attemptNo * 5),
@@ -751,37 +740,11 @@ export default function ShadowingApp() {
           completeness: Math.min(100, 96 + attemptNo),
           prosody: Math.min(88, 65 + attemptNo * 5),
         };
-        // 前回の同じ語句と比べて「改善」「継続」を判定する（AI の判定があればそちらを優先）
-        const previousResult = (item) =>
-          (analysis?.previousResults ?? []).find((result) =>
-            isSamePhrase(result.targetText, item.targetText),
-          )?.result;
-        const feedback = analysis
-          ? analysis.feedback.map((item, index) => {
-              const before = previousAttempt?.feedback.find((prev) =>
-                isSamePhrase(
-                  withGuide(theme.script, prev).targetText,
-                  item.targetText,
-                ),
-              );
-              const aiResult = previousResult(item);
-              const status =
-                item.type === `GOOD`
-                  ? before?.type === `IMPROVE` || aiResult === `improved`
-                    ? `improved`
-                    : before?.type === `GOOD`
-                      ? `stable`
-                      : `new`
-                  : before?.type === `IMPROVE` || aiResult === `continued`
-                    ? `continued`
-                    : `new`;
-              return {
-                ...item,
-                id: `${theme.id}-${attemptNo}-${item.type.toLowerCase()}-${index}`,
-                status,
-              };
-            })
-          : buildDemoFeedback(theme, attemptNo);
+        const feedback = savedFeedback(
+          theme.id,
+          attemptNo,
+          analysis?.feedback ?? buildDemoFeedback(theme, attemptNo),
+        );
         const review = analysis
           ? buildReview(theme.script, analysis)
           : buildDemoReview(theme, attemptNo);
@@ -805,7 +768,6 @@ export default function ShadowingApp() {
                   tip: demoFocus.tip,
                 }
               : null),
-          previousResults: (analysis?.previousResults ?? []).slice(0, 6),
           recordingAvailable: !!recordingBlob,
           isDemo: isPreview,
         };
@@ -845,7 +807,7 @@ export default function ShadowingApp() {
         setAssessMessage(
           isPreview
             ? `評価画面のプレビューを準備しました`
-            : `フィードバックを学習履歴へ保存しました`,
+            : `振り返りを学習履歴へ保存しました`,
         );
         navTimerRef.current = window.setTimeout(
           () => navigate(`feedback`, theme.id),
@@ -910,7 +872,7 @@ export default function ShadowingApp() {
                   ? `録音品質を確認しています`
                   : r < 72
                     ? `AIが発音とリズムを聴き取っています`
-                    : `Good 3件・Improve 3件を整理しています`,
+                    : `振り返りのメモを整理しています`,
               ));
           }, 320)),
         isPreview)
@@ -934,32 +896,12 @@ export default function ShadowingApp() {
           l.set(`themeId`, theme.id),
           l.set(`duration`, recordSeconds.toFixed(2)),
           l.set(
-            `attemptNo`,
-            String(
-              (store.progress[theme.id]?.attempts ?? []).filter(
-                (e) => !e.isDemo,
-              ).length + 1,
-            ),
-          ),
-          l.set(
             `acousticStats`,
             JSON.stringify({
               averageLevel: Number(n.toFixed(4)),
               activeSpeechRatio: Number(c.toFixed(4)),
               levelVariation: Number(Math.sqrt(o).toFixed(4)),
             }),
-          ),
-          l.set(
-            `previousPoints`,
-            JSON.stringify(
-              latestFeedback
-                .filter((item) => item.type === `IMPROVE`)
-                .map(({ targetText, label, observation }) => ({
-                  targetText,
-                  label,
-                  observation,
-                })),
-            ),
           ),
           (!analysisCacheRef.current ||
             analysisCacheRef.current.blob !== recordingBlob ||
@@ -1124,7 +1066,12 @@ export default function ShadowingApp() {
       {
         view: `progress`,
         label: `学習実績`,
-        icon: ChartColumn,
+        icon: CalendarDays,
+      },
+      {
+        view: `howto`,
+        label: `使い方`,
+        icon: BookOpen,
       },
       {
         view: `settings`,
@@ -1215,12 +1162,7 @@ export default function ShadowingApp() {
             ? THEME_BY_ID[stats.latestAttempt.themeId]
             : null) ?? THEMES[0],
         r = store.progress[t.id]?.attempts ?? [],
-        i = r.at(-1),
-        a =
-          stats.averageImprovement === null
-            ? `—`
-            : (stats.averageImprovement >= 0 ? `+` : ``) +
-              stats.averageImprovement;
+        i = r.at(-1);
       return (
         <div className="page-stack home-page">
           <section className="welcome-row">
@@ -1229,19 +1171,14 @@ export default function ShadowingApp() {
               <h1>おはようございます。</h1>
               <p>
                 {stats.allAttempts.length > 0
-                  ? `前回の気づきを、今日の音に変えましょう。`
+                  ? `今日も、お手本の音を1つずつ自分の声にしていきましょう。`
                   : `最初のテーマを選んで、4回のループを始めましょう。`}
               </p>
             </div>
-            <div className="streak-chip">
-              <Zap size={17} fill="currentColor" />
-              <span>
-                <strong>{stats.streak}</strong>
-                {` `}
-                {stats.streak === 1 ? `day` : `days`}
-              </span>
-            </div>
           </section>
+          {hydrated && stats.allAttempts.length === 0 && (
+            <HowToEntry onOpen={() => navigate(`howto`)} />
+          )}
           <section className="continue-card">
             <div className="continue-visual" aria-hidden="true">
               <span className="continue-orbit orbit-one" />
@@ -1305,48 +1242,12 @@ export default function ShadowingApp() {
               </Button>
             </div>
           </section>
-          <section className="metric-grid" aria-label="今週の学習実績">
-            <article>
-              <span className="metric-icon teal">
-                <ClockIcon />
-              </span>
-              <div>
-                <strong>{stats.weeklyStudyDays}</strong>
-                <small>/ 4日</small>
-              </div>
-              <p>今週の練習日</p>
-            </article>
-            <article>
-              <span className="metric-icon orange">
-                <Mic size={18} />
-              </span>
-              <div>
-                <strong>{stats.currentWeekAttempts.length}</strong>
-                <small>回</small>
-              </div>
-              <p>今週の正式提出</p>
-            </article>
-            <article>
-              <span className="metric-icon violet">
-                <TrendingUp size={18} />
-              </span>
-              <div>
-                <strong>{a}</strong>
-                {stats.averageImprovement !== null && <small>pt</small>}
-              </div>
-              <p>平均改善幅</p>
-            </article>
-            <article>
-              <span className="metric-icon blue">
-                <CircleCheck size={18} />
-              </span>
-              <div>
-                <strong>{stats.resolvedCount}</strong>
-                <small>件</small>
-              </div>
-              <p>解決した指摘</p>
-            </article>
-          </section>
+          <StudyWeek
+            days={stats.days}
+            streak={stats.streak}
+            today={today}
+            onOpen={() => navigate(`progress`)}
+          />
           <section className="section-block">
             <div className="section-heading">
               <div>
@@ -1630,7 +1531,7 @@ export default function ShadowingApp() {
                 <div className="round-plan">
                   {[
                     [`1`, `気づく`, `お手本とスクリプトを確認`],
-                    [`2`, `直す`, `前回の指摘を音に反映`],
+                    [`2`, `直す`, `メモを読んでから、1か所ずつ直す`],
                     [`3`, `つなぐ`, `全体のリズムへ広げる`],
                     [`4`, `仕上げ`, `スクリプトなしで通す`],
                   ].map(([e, n, r], i) => (
@@ -1664,9 +1565,7 @@ export default function ShadowingApp() {
       );
     },
     renderPractice = () => {
-      let e = theme.script.match(/\S+/g) ?? [],
-        t = latestFeedback.find((e) => e.id === selectedFeedbackId),
-        n = Math.min(4, themeAttempts.length + 1);
+      let n = Math.min(4, themeAttempts.length + 1);
       return (
         <div className="practice-shell">
           <header className="practice-header">
@@ -1699,91 +1598,41 @@ export default function ShadowingApp() {
               <History />
             </button>
           </header>
+          {showsPracticeNotes ? (
+            <PracticeNotes
+              takeNo={themeAttempts.length}
+              focus={
+                latestAttempt?.nextFocus &&
+                withGuide(theme.script, latestAttempt.nextFocus)
+              }
+              items={latestFeedback}
+              onStart={() => {
+                (setPracticeStep(`listen`),
+                  window.scrollTo({ top: 0, behavior: `auto` }));
+              }}
+              onReview={() => navigate(`feedback`, theme.id)}
+            />
+          ) : (
+            renderListening()
+          )}
+        </div>
+      );
+    },
+    // お手本を聴く画面。英文に評価の印やコメントは付けない
+    renderListening = () => (
+        <>
           <div className="practice-layout">
             <main className="practice-main">
               {latestFeedback.length > 0 && (
-                <section className="previous-feedback-panel">
-                  <div className="previous-feedback-heading">
-                    <div>
-                      <p className="eyebrow">FROM YOUR LAST TRY</p>
-                      <h2>前回の気づき</h2>
-                    </div>
-                    <Badge className="attempt-badge">
-                      {themeAttempts.length}回目の結果
-                    </Badge>
-                  </div>
-                  {latestAttempt?.nextFocus && (
-                    <div className="practice-next-focus">
-                      <Target />
-                      <div>
-                        <small>今回いちばん意識すること</small>
-                        <strong lang="en-US">
-                          {withGuide(theme.script, latestAttempt.nextFocus)
-                            .targetText}
-                        </strong>
-                        <p>
-                          {guideFor(
-                            theme.script,
-                            latestAttempt.nextFocus.targetText,
-                          )?.focus ?? latestAttempt.nextFocus.tip}
-                        </p>
-                      </div>
-                    </div>
-                  )}
-                  <p>
-                    色のついた語句をタップすると、発音のコツを確認できます。
-                    {latestAttempt?.review &&
-                      ` 点線の語は前回うまく言えなかった語です（前回の再現率 ${latestAttempt.review.rate}%）。`}
-                  </p>
-                  <div className="feedback-chip-grid">
-                    <div>
-                      <strong>
-                        <CircleCheck />
-                        {` Good ${latestFeedback.filter((e) => e.type === `GOOD`).slice(0, 3).length}`}
-                      </strong>
-                      {latestFeedback
-                        .filter((e) => e.type === `GOOD`)
-                        .slice(0, 3)
-                        .map((e) => (
-                          <button
-                            key={e.id}
-                            onClick={() => setSelectedFeedbackId(e.id)}
-                            className={
-                              selectedFeedbackId === e.id ? `is-active` : ``
-                            }
-                          >
-                            <span>{e.targetText}</span>
-                            <small>
-                              {e.status === `improved` ? `改善` : `維持`}
-                            </small>
-                          </button>
-                        ))}
-                    </div>
-                    <div>
-                      <strong>
-                        <Target />
-                        {` Improve ${latestFeedback.filter((e) => e.type === `IMPROVE`).slice(0, 3).length}`}
-                      </strong>
-                      {latestFeedback
-                        .filter((e) => e.type === `IMPROVE`)
-                        .slice(0, 3)
-                        .map((e) => (
-                          <button
-                            key={e.id}
-                            onClick={() => setSelectedFeedbackId(e.id)}
-                            className={
-                              selectedFeedbackId === e.id ? `is-active` : ``
-                            }
-                          >
-                            <span>{e.targetText}</span>
-                            <small>
-                              {e.status === `continued` ? `継続` : `重点`}
-                            </small>
-                          </button>
-                        ))}
-                    </div>
-                  </div>
-                </section>
+                <button
+                  type="button"
+                  className="practice-notes-back"
+                  onClick={() => {
+                    (stopPlayback(), setPracticeStep(`notes`));
+                  }}
+                >
+                  <ChevronLeft /> メモをもう一度読む
+                </button>
               )}
               <section className="script-workspace">
                 <div className="script-toolbar">
@@ -1827,87 +1676,13 @@ export default function ShadowingApp() {
                   </div>
                 ) : (
                   <div className="script-copy">
-                    <p lang="en">
-                      {e.map((e, t) => {
-                        let n = scriptFeedbackMap.get(t);
-                        return (
-                          <Fragment key={e + `-` + t}>
-                            <button
-                              className={
-                                [
-                                  n?.type === `GOOD` ? `is-good` : ``,
-                                  n?.type === `IMPROVE` ? `is-improve` : ``,
-                                  selectedFeedbackId === n?.id
-                                    ? `is-selected`
-                                    : ``,
-                                  ["unclear", "missing"].includes(
-                                    latestAttempt?.review?.words?.[t]?.status,
-                                  )
-                                    ? `was-missed`
-                                    : ``,
-                                ]
-                                  .filter(Boolean)
-                                  .join(` `) || void 0
-                              }
-                              onClick={() => n && setSelectedFeedbackId(n.id)}
-                              disabled={!n}
-                              title={n ? n.type + `: ` + n.label : void 0}
-                            >
-                              {e}
-                            </button>
-                            {` `}
-                          </Fragment>
-                        );
-                      })}
-                    </p>
+                    <p lang="en">{theme.script}</p>
                     {scriptMode === `en_ja` && (
                       <p className="translation" lang="ja">
                         {theme.translation}
                       </p>
                     )}
                   </div>
-                )}
-                {t && (
-                  <article
-                    className={`inline-feedback ${t.type.toLowerCase()}`}
-                  >
-                    <button
-                      className="inline-close"
-                      onClick={() => setSelectedFeedbackId(null)}
-                      aria-label="詳細を閉じる"
-                    >
-                      <X />
-                    </button>
-                    <div className="inline-feedback-title">
-                      <span>
-                        {t.type === `GOOD` ? <CircleCheck /> : <Target />}
-                      </span>
-                      <div>
-                        <small>
-                          {t.type === `GOOD` ? `GOOD` : `NEXT FOCUS`}
-                          {` · `}
-                          {FOCUS_CATEGORY_LABELS[t.category]}
-                        </small>
-                        <strong>{t.targetText}</strong>
-                      </div>
-                    </div>
-                    <GuideBody item={t} />
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        let e =
-                          theme.script
-                            .toLowerCase()
-                            .indexOf(t.targetText.toLowerCase()) /
-                          theme.script.length;
-                        (seekTo(Math.max(0, e * theme.duration)),
-                          startPlayback(Math.max(0, e * theme.duration)));
-                      }}
-                    >
-                      <Play />
-                      {` この区間を聴く`}
-                    </Button>
-                  </article>
                 )}
               </section>
               <div className="practice-tip">
@@ -2032,9 +1807,8 @@ export default function ShadowingApp() {
               </Button>
             </div>
           </footer>
-        </div>
-      );
-    },
+        </>
+    ),
     renderRecord = () => (
       <div className="record-page">
         <header className="record-header">
@@ -2042,7 +1816,8 @@ export default function ShadowingApp() {
             onClick={() => {
               (stopPlayback(),
                 cleanupRecording(),
-                navigate(`practice`, theme.id));
+                navigate(`practice`, theme.id),
+                setPracticeStep(`listen`));
             }}
             aria-label="練習へ戻る"
           >
@@ -2248,7 +2023,7 @@ export default function ShadowingApp() {
               [`発音`, 44],
               [`流暢さ`, 68],
               [`抑揚`, 82],
-              [`各3点`, 96],
+              [`メモ`, 96],
             ].map(([e, t]) => (
               <span
                 key={e}
@@ -2274,10 +2049,9 @@ export default function ShadowingApp() {
         return (
           <div className="empty-state">
             <History />
-            <h1>まだフィードバックがありません</h1>
+            <h1>まだ振り返りがありません</h1>
             <p>
-              最初の録音を提出すると、Good Point と Development Point
-              の添削が表示されます。
+              最初の録音を提出すると、しっかり聞こえた語句と、次にそろえる語句のメモがここに並びます。
             </p>
             <Button onClick={() => navigate(`practice`, theme.id)}>
               練習をはじめる
@@ -2297,9 +2071,6 @@ export default function ShadowingApp() {
       const improves = feedback
         .filter((item) => item.type === `IMPROVE`)
         .slice(0, 3);
-      const improvedCount = goods.filter(
-        (item) => item.status === `improved`,
-      ).length;
       const audioForAttempt =
         reviewAudio.attemptId === attempt.id ? reviewAudio.url : null;
       const ownUrl =
@@ -2320,526 +2091,121 @@ export default function ShadowingApp() {
         previousRecordingUrl: previousUrl,
         speech,
       };
-      const themeNo = THEMES.findIndex((item) => item.id === theme.id) + 1;
-      const activeTab = feedbackTab === `script` ? `script` : `points`;
-      const fallbackComment =
-        attempt.attemptNo > 1
-          ? improvedCount > 0
-            ? `本日も学習お疲れ様でした✨ 前回お伝えしたポイントのうち${improvedCount}件が改善されていました！この調子で繰り返し練習しながら、さらに精度を高めていきましょう😊`
-            : `本日も学習お疲れ様でした✨ 前回のポイントを意識して練習されたことが伝わる発話でした。引き続き、一つずつ音を整えていきましょう😊`
-          : `本日も学習お疲れ様でした✨ まずは今回の発話から、できていた点と次に意識したい点を整理しました。一緒に精度を高めていきましょう😊`;
+      const focus =
+        attempt.nextFocus && withGuide(theme.script, attempt.nextFocus);
+      // この画面の下部は自分の録音だけ。お手本を通して聴くのは、評価の付かない練習画面で行う
       return (
-        <div className="feedback-page sd-feedback">
-          <header className="sd-topbar">
+        <div className="feedback-page take-page">
+          <header className="take-top">
             <button
               type="button"
-              onClick={() => (stopPlayback(), navigate(`detail`, theme.id))}
+              onClick={() => navigate(`detail`, theme.id)}
+              aria-label="テーマへ戻る"
             >
-              <ChevronLeft /> 添削一覧
+              <ArrowLeft />
             </button>
-          </header>
-          <main className="sd-content">
-            <section className="sd-meta">
-              <div>
-                <h1>
-                  {theme.titleEn}
-                  <small>課題 {themeNo}</small>
-                </h1>
-                <dl>
-                  <dt>添削日</dt>
-                  <dd>
-                    {new Date(attempt.submittedAt).toLocaleDateString(`ja-JP`, {
-                      year: `numeric`,
-                      month: `2-digit`,
-                      day: `2-digit`,
-                    })}
-                  </dd>
-                  <dt>添削者</dt>
-                  <dd className="sd-coach-name">AIトレーナー</dd>
-                </dl>
-              </div>
-              <span className="sd-avatar" aria-hidden="true">
-                <Sparkles />
-              </span>
-            </section>
-            <section className="sd-comment">
-              <p>{attempt.coachComment ?? fallbackComment}</p>
-              <p>
-                以下、{theme.titleEn} - 課題{themeNo} - {attempt.attemptNo}
-                回目の添削です。
-              </p>
-            </section>
-            <div className="sd-tabs" role="tablist" aria-label="添削の表示">
-              {[
-                [`points`, `添削`],
-                [`script`, `スクリプト`],
-              ].map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === key}
-                  className={activeTab === key ? `is-active` : ``}
-                  onClick={() => (stopPlayback(), setFeedbackTab(key))}
-                >
-                  {label}
-                </button>
-              ))}
+            <div>
+              <small>{theme.titleJa}</small>
+              <strong>{attempt.attemptNo}回目の振り返り</strong>
             </div>
-            {activeTab === `points` && (
-              <div role="tabpanel">
-                <CorrectionSection
-                  kind="GOOD"
-                  items={goods}
-                  script={theme.script}
-                  compareProps={compareProps}
-                />
-                <CorrectionSection
-                  kind="IMPROVE"
-                  items={improves}
-                  script={theme.script}
-                  compareProps={compareProps}
-                />
-                <details className="sd-more">
-                  <summary>くわしい分析（再現率・単語ごとの書き込み・音声変化）</summary>
-                  {attempt.review && (
-                    <ReviewSummary
-                      review={attempt.review}
-                      attempts={
-                        allAttempts.some((item) => item.id === attempt.id)
-                          ? allAttempts
-                          : [...allAttempts, attempt]
-                      }
-                      currentAttemptNo={attempt.attemptNo}
-                    />
-                  )}
-                  {attempt.nextFocus && (
-                    <section className="next-focus-card">
-                      <Target />
-                      <div>
-                        <small>NEXT FOCUS · 次の1回で意識すること</small>
-                        <strong lang="en-US">
-                          {withGuide(theme.script, attempt.nextFocus).targetText}
-                        </strong>
-                        <p>
-                          <b>{attempt.nextFocus.label}</b>{" "}
-                          {guideFor(theme.script, attempt.nextFocus.targetText)
-                            ?.focus ?? attempt.nextFocus.tip}
-                        </p>
-                      </div>
-                    </section>
-                  )}
-                  {attempt.previousResults?.length > 0 && (
-                    <section className="previous-results-card">
-                      <h3>前回の課題の振り返り</h3>
-                      <ul>
-                        {attempt.previousResults.map((result) => (
-                          <li
-                            key={result.targetText}
-                            className={`result-${result.result}`}
-                          >
-                            <span className="result-badge">
-                              {result.result === `improved`
-                                ? `改善できました`
-                                : result.result === `continued`
-                                  ? `継続課題`
-                                  : `判定できず`}
-                            </span>
-                            <strong lang="en-US">{result.targetText}</strong>
-                            <p>{result.comment}</p>
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
-                  )}
-                  <ScoreStrip
-                    scores={attempt.scores}
-                    previous={previous?.scores}
-                  />
-                  {attempt.review && (
-                    <MarkedScript
-                      script={theme.script}
-                      translation={theme.translation}
-                      review={attempt.review}
-                      feedback={feedback}
-                      previousReview={previous?.review}
-                      recordingUrl={ownUrl}
-                      previousRecordingUrl={previousUrl}
-                      speech={speech}
-                    />
-                  )}
-                  {attempt.transcript && (
-                    <section className="heard-transcript">
-                      <small>AIが聞き取った内容</small>
-                      <p lang="en-US">{attempt.transcript}</p>
-                    </section>
-                  )}
-                </details>
-              </div>
+            <time dateTime={attempt.submittedAt}>
+              {formatDateTime(attempt.submittedAt)}
+            </time>
+          </header>
+          <main className="take-content">
+            <TakeSummary attempt={attempt} />
+            {focus && (
+              <section className="next-focus-card">
+                <Target />
+                <div>
+                  <small>次の1回で、いちばん意識すること</small>
+                  <strong lang="en-US">{focus.targetText}</strong>
+                  <p>{focus.guide?.focus ?? focus.tip}</p>
+                </div>
+              </section>
             )}
-            {activeTab === `script` && (
-              <div role="tabpanel">
-                <CorrectionScript
+            <NoteGroup
+              kind="IMPROVE"
+              items={improves}
+              compareProps={compareProps}
+            />
+            <NoteGroup kind="GOOD" items={goods} compareProps={compareProps} />
+            <details className="take-more">
+              <summary>数字と単語ごとの記録を見る</summary>
+              {attempt.review && <ReviewSummary review={attempt.review} />}
+              <ScoreStrip scores={attempt.scores} />
+              {attempt.review && (
+                <MarkedScript
                   script={theme.script}
                   translation={theme.translation}
-                  showTranslation={scriptMode === `en_ja`}
-                  feedback={[...goods, ...improves]}
-                  compareProps={compareProps}
+                  review={attempt.review}
+                  feedback={feedback}
+                  previousReview={previous?.review}
+                  recordingUrl={ownUrl}
+                  previousRecordingUrl={previousUrl}
                 />
-              </div>
-            )}
+              )}
+              {attempt.transcript && (
+                <section className="heard-transcript">
+                  <small>AIが聞き取った内容</small>
+                  <p lang="en-US">{attempt.transcript}</p>
+                </section>
+              )}
+            </details>
           </main>
-          {activeTab === `points` ? (
-            <footer className="sd-dock">
-              <RecordingPlayer
-                url={ownUrl}
-                fallbackDuration={attempt.duration}
-              />
-              <div className="sd-dock-actions">
-                <Button
-                  variant="outline"
-                  onClick={() => navigate(`themes`)}
-                >
-                  課題一覧
-                </Button>
-                <Button
-                  className="primary-cta"
-                  onClick={() => navigate(`practice`, theme.id)}
-                >
-                  同じ課題をシャドーイング
-                </Button>
-              </div>
-            </footer>
-          ) : (
-            <footer className="sd-dock sd-reference-dock">
-              <div className="sd-seek">
-                <span>{formatClock(playhead)}</span>
-                <Slider
-                  value={[playhead]}
-                  min={0}
-                  max={theme.duration}
-                  step={0.1}
-                  onValueChange={(e) => seekTo(Number(e[0]))}
-                  aria-label="お手本音声の再生位置"
-                />
-                <span>-{formatClock(theme.duration - playhead)}</span>
-              </div>
-              <div className="sd-controls">
-                <button
-                  type="button"
-                  className={`sd-en ${scriptMode === `en_ja` ? `is-active` : ``}`}
-                  aria-pressed={scriptMode === `en_ja`}
-                  aria-label="和訳の表示"
-                  onClick={() =>
-                    setScriptMode(scriptMode === `en_ja` ? `en` : `en_ja`)
-                  }
-                >
-                  {scriptMode === `en_ja` ? `JA` : `EN`}
-                </button>
-                <button
-                  type="button"
-                  aria-label="3秒戻る"
-                  onClick={() => seekTo(playhead - 3)}
-                >
-                  <RotateCcw />
-                  <small>3</small>
-                </button>
-                <button
-                  type="button"
-                  className="sd-play"
-                  aria-label={isPlaying ? `一時停止` : `お手本を再生`}
-                  onClick={togglePlayback}
-                >
-                  {isPlaying ? (
-                    <Pause fill="currentColor" />
-                  ) : (
-                    <Play fill="currentColor" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  aria-label="3秒進む"
-                  onClick={() => seekTo(playhead + 3)}
-                >
-                  <RotateCw />
-                  <small>3</small>
-                </button>
-                <button
-                  type="button"
-                  className={`sd-ab ${loopStart === null ? `` : `is-active`}`}
-                  aria-label="区間リピート"
-                  onClick={toggleLoop}
-                >
-                  AB
-                </button>
-              </div>
-            </footer>
-          )}
+          <footer className="take-dock">
+            <p>自分の録音を聴く</p>
+            <RecordingPlayer
+              url={ownUrl}
+              fallbackDuration={attempt.duration}
+            />
+            <div className="take-dock-actions">
+              <button
+                type="button"
+                className="take-again"
+                onClick={() => navigate(`practice`, theme.id)}
+              >
+                もう一度練習する <ArrowRight />
+              </button>
+              <button type="button" onClick={() => navigate(`themes`)}>
+                ほかのテーマ
+              </button>
+            </div>
+          </footer>
         </div>
       );
     },
-    renderProgress = () => {
-      let {
-          allAttempts: e,
-          currentWeekAttempts: t,
-          previousWeekAttempts: n,
-          weeklyStudyDays: r,
-          streak: i,
-          resolvedCount: a,
-          resolvedBreakdown: o,
-          attemptedThemeCount: s,
-          completedThemeCount: c,
-          completionRate: l,
-          trendTheme: u,
-          trendAttempts: d,
-          focusStats: f,
-        } = stats,
-        p =
-          o.length > 0
-            ? o
-                .slice(0, 3)
-                .map(([e, t]) => e + ` ` + t)
-                .join(` · `)
-            : `改善判定がつくと内訳を表示します`;
-      return (
-        <div className="progress-page page-stack">
-          <header className="page-heading split-heading">
-            <div>
-              <p className="eyebrow">YOUR LEARNING SIGNALS</p>
-              <h1>学習実績</h1>
-              <p>実際に正式提出した履歴から、学習量と変化を集計します。</p>
-            </div>
-            <div className="streak-large">
-              <Zap fill="currentColor" />
-              <div>
-                <strong>{i}</strong>
-                <span>{i === 1 ? `day streak` : `days streak`}</span>
-              </div>
-            </div>
-          </header>
-          <section className="progress-summary-grid">
-            <article>
-              <small>今週の学習日</small>
-              <strong>
-                {r}
-                <span>/4日</span>
-              </strong>
-              <Progress value={Math.min(100, r * 25)} />
-            </article>
-            <article>
-              <small>正式提出</small>
-              <strong>
-                {e.length}
-                <span>回</span>
-              </strong>
-              <p>
-                {`今週 `}
-                {t.length}
-                {`回 · 先週 `}
-                {n.length}回
-              </p>
-            </article>
-            <article>
-              <small>解決した指摘</small>
-              <strong>
-                {a}
-                <span>件</span>
-              </strong>
-              <p>{p}</p>
-            </article>
-            <article>
-              <small>4回完了率</small>
-              <strong>
-                {l}
-                <span>%</span>
-              </strong>
-              <Progress value={l} />
-              <p>
-                {c}/{s || 0}テーマ
-              </p>
-            </article>
-          </section>
-          <div className="analytics-grid">
-            <section className="content-card score-trend-card">
-              <div className="section-heading">
-                <div>
-                  <p className="eyebrow">SCORE TREND</p>
-                  <h2>同一テーマ内の変化</h2>
-                </div>
-                <Badge className="soft-badge">
-                  {u?.titleEn ?? `提出履歴なし`}
-                </Badge>
-              </div>
-              {d.length > 0 ? (
-                <>
-                  <div
-                    className="trend-chart"
-                    role="img"
-                    aria-label="AccuracyとFluencyの実績推移"
-                  >
-                    <div className="chart-y">
-                      <span>100</span>
-                      <span>75</span>
-                      <span>50</span>
-                      <span>25</span>
-                    </div>
-                    <div className="chart-grid">
-                      <i />
-                      <i />
-                      <i />
-                      <i />
-                    </div>
-                    {d.map((e, t) => (
-                      <div
-                        key={`accuracy-` + e.id}
-                        className="chart-point accuracy"
-                        style={{
-                          left:
-                            (d.length === 1
-                              ? 50
-                              : 14 + t * (72 / (d.length - 1))) + `%`,
-                          bottom: e.scores.accuracy + `%`,
-                        }}
-                      >
-                        <span>{e.scores.accuracy}</span>
-                      </div>
-                    ))}
-                    {d.map((e, t) => (
-                      <div
-                        key={`fluency-` + e.id}
-                        className="chart-point fluency"
-                        style={{
-                          left:
-                            (d.length === 1
-                              ? 50
-                              : 14 + t * (72 / (d.length - 1))) + `%`,
-                          bottom: e.scores.fluency + `%`,
-                        }}
-                      >
-                        <span>{e.scores.fluency}</span>
-                      </div>
-                    ))}
-                    <div className="chart-x">
-                      {d.map((e) => (
-                        <span key={e.id}>{e.attemptNo}回目</span>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="chart-legend">
-                    <span>
-                      <i className="accuracy" />
-                      {` Accuracy`}
-                    </span>
-                    <span>
-                      <i className="fluency" />
-                      {` Fluency`}
-                    </span>
-                    <small>
-                      {d.length >= 2
-                        ? `正式提出の実績値`
-                        : `2回目以降に変化を比較できます`}
-                    </small>
-                  </div>
-                </>
-              ) : (
-                <div className="analytics-empty">
-                  <TrendingUp />
-                  <strong>まだスコア履歴がありません</strong>
-                  <p>録音を正式提出すると、テーマ別の推移が表示されます。</p>
-                </div>
-              )}
-            </section>
-            <section className="content-card sound-stats-card">
-              <div>
-                <p className="eyebrow">SOUND PATTERNS</p>
-                <h2>音現象別の現在地</h2>
-              </div>
-              {f.length > 0 ? (
-                <div className="sound-stat-list">
-                  {f.map((e) => (
-                    <div key={e.category}>
-                      <div>
-                        <strong>{e.label}</strong>
-                        <span className={`sound-status status-` + e.status}>
-                          {e.status}
-                        </span>
-                      </div>
-                      <Progress value={e.value} />
-                      <small>{e.value}%</small>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="analytics-empty compact">
-                  <Ear />
-                  <strong>音の傾向はまだありません</strong>
-                  <p>最初の正式提出後に、重点別の状態を集計します。</p>
-                </div>
-              )}
-            </section>
-          </div>
-          <section className="content-card history-table-card">
-            <div className="section-heading">
-              <div>
-                <p className="eyebrow">RECENT ATTEMPTS</p>
-                <h2>最近の正式提出</h2>
-              </div>
-              <Badge className="soft-badge">{e.length}件</Badge>
-            </div>
-            <div className="history-list">
-              {e.length > 0 ? (
-                e
-                  .slice()
-                  .reverse()
-                  .slice(0, 8)
-                  .map((e) => {
-                    let t = THEME_BY_ID[e.themeId];
-                    return t ? (
-                      <button
-                        key={e.id}
-                        onClick={() => {
-                          (setCurrentAttempt(e),
-                            navigate(`feedback`, e.themeId));
-                        }}
-                      >
-                        <span
-                          className="history-icon"
-                          style={{
-                            background: t.color,
-                          }}
-                        >
-                          <Mic />
-                        </span>
-                        <div>
-                          <strong>{t.titleJa}</strong>
-                          <small>
-                            {e.attemptNo}
-                            {`回目 · `}
-                            {formatDateTime(e.submittedAt)}
-                          </small>
-                        </div>
-                        <span className="history-score">
-                          {e.scores.accuracy}
-                          <small>Accuracy</small>
-                        </span>
-                        <ChevronRight />
-                      </button>
-                    ) : null;
-                  })
-              ) : (
-                <div className="history-empty">
-                  <History />
-                  <strong>正式提出はまだありません</strong>
-                  <p>
-                    録音を提出すると、ここから過去のフィードバックを開けます。
-                  </p>
-                </div>
-              )}
-            </div>
-          </section>
-        </div>
-      );
-    },
+    renderProgress = () => (
+      <div className="progress-page page-stack">
+        <header className="page-heading">
+          <h1>学習実績</h1>
+          <p>やった日と、続いている日数がわかります。</p>
+        </header>
+        <StudyCalendar
+          days={stats.days}
+          streak={stats.streak}
+          today={today}
+          themeTitle={(id) => THEME_BY_ID[id]?.titleJa ?? `以前の課題`}
+          onOpenAttempt={(attempt) => {
+            if (!THEME_BY_ID[attempt.themeId]) return;
+            (setCurrentAttempt(attempt),
+              navigate(`feedback`, attempt.themeId));
+          }}
+        />
+      </div>
+    ),
+    renderHowTo = () => (
+      <HowToPage
+        startLabel={
+          stats.allAttempts.length > 0 ? `ホームへ戻る` : `最初の課題をはじめる`
+        }
+        onStart={() =>
+          stats.allAttempts.length > 0
+            ? navigate(`home`)
+            : navigate(`practice`, THEMES[0].id)
+        }
+      />
+    ),
     renderSettings = () => (
       <div className="settings-page page-stack">
         <header className="page-heading">
@@ -3029,9 +2395,11 @@ export default function ShadowingApp() {
                   ? renderFeedback()
                   : view === `progress`
                     ? renderProgress()
-                    : view === `settings`
-                      ? renderSettings()
-                      : renderHome(),
+                    : view === `howto`
+                      ? renderHowTo()
+                      : view === `settings`
+                        ? renderSettings()
+                        : renderHome(),
     isFocusMode = [`practice`, `record`, `assessing`, `feedback`].includes(
       view,
     );
