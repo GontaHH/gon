@@ -66,8 +66,8 @@ shadowloop/
 ├─ src/
 │  ├─ App.jsx                      画面全体（ホーム・テーマ・練習・録音・添削・実績・設定）
 │  ├─ components/review.jsx        添削スクリプト・再現率・聴き比べ
-│  ├─ components/invite.jsx        招待コード・同意・今日の残り回数
 │  ├─ components/ui/               ボタンなどの UI 部品（shadcn/ui 相当）
+│  ├─ components/invite.jsx        招待コード・同意・今日の残り回数
 │  ├─ data/themes.js               課題（英文・和訳・注目ポイント）100本
 │  ├─ lib/align.js                 英文と聞き取り結果の単語突き合わせ（サーバーと共用）
 │  ├─ lib/review.js                添削スクリプトの組み立て

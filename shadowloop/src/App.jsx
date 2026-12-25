@@ -107,8 +107,6 @@ import {
   THEME_BY_ID,
 } from "./data/themes";
 import { createJobId, runAnalysisPipeline, submitStage } from "./lib/api";
-import { NEEDS_INVITE, savedInvite } from "./lib/invite";
-import { InviteDialog, RemainingToday } from "./components/invite";
 import { guideFor, withGuide } from "./lib/pronunciation";
 import { keepScreenOn } from "./lib/wakeLock";
 import {
@@ -122,6 +120,8 @@ import {
   createDefaultStore,
   normalizeStore,
 } from "./lib/store";
+import { NEEDS_INVITE, savedInvite } from "./lib/invite";
+import { InviteDialog, RemainingToday } from "./components/invite";
 import {
   buildDemoFeedback,
   computeStats,
