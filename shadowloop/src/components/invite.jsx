@@ -1,6 +1,7 @@
 // 採点の前に、招待コード・録音の扱いへの同意・年齢をたずねる画面と、今日の残り回数。
 
 import { useEffect, useState } from "react";
+import "../styles/invite.css";
 import { checkInvite, saveInvite, savedInvite } from "../lib/invite";
 import { Button } from "./ui/button";
 import {
