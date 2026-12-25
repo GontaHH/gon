@@ -117,3 +117,10 @@ test("使い方：上限のしくみがないうちは、1日の上限を書か�
     for (const { limitNote, ...shown } of HOWTO_STEPS)
       assert.doesNotMatch(JSON.stringify(shown), /1日2回|上限/);
 });
+
+test("使い方：前回との比較や、なくなった画面の用語を書かない", () => {
+  assert.doesNotMatch(
+    JSON.stringify(HOWTO_STEPS),
+    /前回|継続|改善|添削|気づき|Good Point|Development Point|Improve/,
+  );
+});
