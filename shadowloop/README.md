@@ -19,7 +19,8 @@
 | 下部の再生バー | 練習画面と添削画面の下部に固定し、スクロールしても消えない。再生・一時停止、シーク、経過／残り時間を常に表示する。<br>練習画面：お手本音声（速度の切り替え・3秒戻る／進む・区間リピート・録音へ進む）。<br>添削画面：「添削」タブは自分の録音、「スクリプト」タブはお手本音声。 |
 
 録音は聴き比べのため、ブラウザの IndexedDB に保存します（最大60件・90日）。
-サーバーには保存しません。採点結果の文字（聞き取った英文を含む）だけは、通信が切れても受け取り直せるように約1日サーバーに残します。
+提出すると、録音は OpenAI（聞き取り）へ、聞き取った文字は Claude（Anthropic・採点）へ送られます。
+このアプリのサーバーに録音は保存しません。採点結果の文字（聞き取った英文を含む）だけは、通信が切れても受け取り直せるように約1日サーバーに残します。
 1日たったものは、提出のときと、3時間ごとの自動の掃除（`netlify/functions/clean-up-jobs.mjs`）で消します（長くても約27時間）。
 
 ## 正しい発音（固定データ）
@@ -59,6 +60,8 @@ shadowloop/
 │  └─ styles/app.css, review.css   デザイン（app.css は復元元のビルド済み CSS）
 ├─ netlify/functions/analyze-shadowing.mjs   AI 添削 API（/api/analyze-shadowing）
 ├─ netlify/functions/clean-up-jobs.mjs  1日たった採点結果を消す（3時間ごと）
+├─ netlify/functions/reference-audio.mjs    お手本音声（一度作って保存）
+├─ netlify/lib/claude.mjs          Claude API の呼び出し（採点）
 ├─ netlify/lib/jobs.mjs            採点結果の一時保存
 ├─ scripts/                        固定の発音データを作る道具
 ├─ public/                         アイコン・マニフェスト・Service Worker・_headers
@@ -67,12 +70,13 @@ shadowloop/
 
 ## AI 添削の流れ
 
-1. `stage=audio`：次の 2 つを並行して実行し、結果を署名付きチケットで返す。
-   - Whisper（`whisper-1`）で単語ごとのタイムスタンプ付き文字起こし
-   - 音声モデル（`gpt-audio`。使えなければ `gpt-4o-audio-preview`）が録音を直接聴いた発音メモ
-2. `stage=feedback` と `stage=sounds`：2 つを並行して実行する。
-   - 材料は、文字起こし・英文との突き合わせ結果・発音メモ・前回の改善点。
-   - テキストモデル（`gpt-4.1-mini` → `gpt-4o-mini` の順に、使えるものを使う）が次を作る。
+1. `stage=audio`：次の 2 つを並行して実行し、結果を署名付きチケットで返す（録音の送り先は OpenAI だけ）。
+   - `whisper-1` で単語ごとのタイムスタンプ付き文字起こし（使えなければ `gpt-transcribe`。こちらはタイムスタンプなし）
+   - 音声モデル（`gpt-audio-1.5`。使えなければ `gpt-audio`）が録音を直接聴いた発音メモ
+2. `stage=feedback` と `stage=sounds`：2 つを並行して実行する（Claude API。`netlify/lib/claude.mjs`）。
+   - 材料は文字だけ。文字起こし・英文との突き合わせ結果・発音メモ・前回の改善点。録音は送らない。
+   - 50秒で終わらなければ打ち切り、画面が自動で1回だけ、速いモデル（`COACH_FAST_MODEL`）で採点し直す。
+   - Claude（既定は `claude-opus-5-6`）が次を作る。
      - スコア
      - Good 3件・Development 0〜3件（語句の番号で選ぶ。読みと解説は固定データから出す）
      - 書き込み（「くわしい分析」の添削スクリプトに表示）
@@ -84,11 +88,28 @@ shadowloop/
 
 | 名前 | 必須 | 説明 |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | ✔ | OpenAI の API キー。**Secret（値を隠す）に設定することを推奨** |
-| `OPENAI_TEXT_MODEL` | | 添削に使うテキストモデルを固定したいとき |
+| `ANTHROPIC_API_KEY` | ✔ | Claude の API キー（採点）。**Secret（値を隠す）に設定することを推奨** |
+| `OPENAI_API_KEY` | ✔ | OpenAI の API キー（録音の聞き取り・お手本音声）。**Secret に設定することを推奨** |
+| `COACH_MODEL` | | 採点に使う Claude のモデル（既定 `claude-opus-5-6`。安くするなら `claude-sonnet-5-6` / `claude-haiku-5-5`） |
+| `COACH_EFFORT` | | Claude の考える深さ（既定 `low`。上げると遅く・高くなり、50秒の打ち切りにかかりやすい） |
+| `COACH_FAST_MODEL` | | 時間切れのときに使うモデル（既定 `claude-sonnet-5-6`） |
 | `OPENAI_AUDIO_MODEL` | | 録音を聴く音声モデルを固定したいとき |
-| `OPENAI_TRANSCRIBE_MODEL` | | 文字起こしモデル（単語タイムスタンプは `whisper-1` のみ対応） |
+| `OPENAI_TRANSCRIBE_MODEL` | | 文字起こしモデルを固定したいとき（単語タイムスタンプは `whisper-1` のみ対応） |
 | `TICKET_SECRET` | | チケット署名の鍵（未設定なら API キーから生成） |
+
+環境変数の変更は、次に公開（デプロイ）したときから効きます。キーの登録が先、公開が後です。
+`ANTHROPIC_API_KEY` を登録していないと、Netlify が AI Gateway（Netlify のクレジットで払う経路）のキーを自動で入れることがあります。このアプリはそれを使わず、「設定がありません」と表示して止まります。
+
+### OpenAI に残している処理と、提供終了日
+
+Claude API は音声の入出力に対応していない（受け取れるのは文字・画像・文書）ため、音声だけは OpenAI のままです。
+終了日は OpenAI の廃止表によるもの（2026-12-24 確認）。終わったモデルは飛ばして、自動で後継を使います。
+
+| 処理 | 今のモデル（終了日） | 終了後 |
+| --- | --- | --- |
+| お手本音声（未作成の課題だけ） | `gpt-4o-mini-tts`（2027-01-06） | `gpt-audio-1.5` が読み上げ、英文どおりのときだけ保存。作成済みの音声はそのまま使える |
+| 録音を直接聴いたメモ | `gpt-audio-1.5`（廃止表で後継として案内されているモデル） | — |
+| 文字起こし | `whisper-1`（2027-02-26） | `gpt-transcribe`。単語の時刻が取れないため、「今回の自分」を語句だけ再生するボタンは押せなくなる |
 
 ## 開発
 

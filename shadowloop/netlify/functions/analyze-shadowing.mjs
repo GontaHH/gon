@@ -1,10 +1,12 @@
 // シャドーイング録音の AI 添削 API（/api/analyze-shadowing）
 //
 // 画面からは 3 段階で呼ばれる（1 回あたりの実行時間を短く保つため）。
-//   stage=audio    録音を受け取り、①単語タイムスタンプ付きの文字起こし ②音声を直接聴いた発音メモ を作る。
+//   stage=audio    録音を受け取り、①単語タイムスタンプ付きの文字起こし ②音声を直接聴いた発音メモ を作る（OpenAI）。
 //                  結果は署名付きの「チケット」にまとめて返す（サーバーに録音は保存しない）。
-//   stage=feedback チケットから、スコア・Good 3件・Development 0〜3件・単語ごとの書き込み・講評を作る。
-//   stage=sounds   チケットから、5 種類の音声変化（フラップ・連結・弱形・脱落・同化）の評価を作る。
+//   stage=feedback チケットから、スコア・Good 3件・Development 0〜3件・単語ごとの書き込み・講評を作る（Claude）。
+//   stage=sounds   チケットから、5 種類の音声変化（フラップ・連結・弱形・脱落・同化）の評価を作る（Claude）。
+//
+// Claude API は音声を受け取れないため、録音は OpenAI だけに送り、Claude には文字の材料だけを送る。
 //
 // 正しい発音のカタカナと、そうなるしくみの解説は AI に書かせない。課題ごとに保存してある
 // 固定のデータ（src/data/pronunciation.js）を使い、AI は「どの語句が言えていたか」だけを判定する。
@@ -12,8 +14,8 @@
 // 途中で通信が切れても結果を捨てないように、各段階の結果を jobId ごとに保存する（lib/jobs.mjs）。
 // 同じ jobId・同じ段階の再送には、保存済みの結果を返す（実行中なら終わるのを待つ）。
 //
-// 必要な環境変数: OPENAI_API_KEY
-// 任意: OPENAI_TEXT_MODEL / OPENAI_AUDIO_MODEL / OPENAI_TRANSCRIBE_MODEL / TICKET_SECRET
+// 必要な環境変数: ANTHROPIC_API_KEY（採点） / OPENAI_API_KEY（録音の聞き取り）
+// 任意: COACH_MODEL / COACH_EFFORT / COACH_FAST_MODEL / OPENAI_AUDIO_MODEL / OPENAI_TRANSCRIBE_MODEL / TICKET_SECRET
 
 import {
   createHash,
@@ -28,6 +30,7 @@ import {
   normalizeToken,
 } from "../../src/lib/align.js";
 import { scriptPhrases, soundRange } from "../../src/lib/pronunciation.js";
+import { askClaude, claudeKey } from "../lib/claude.mjs";
 import { cleanUpJobs, runOnce } from "../lib/jobs.mjs";
 
 const TICKET_TTL_MS = 15 * 60 * 1000;
@@ -98,7 +101,7 @@ function readTicket(ticket) {
   return payload;
 }
 
-// ---------------------------------------------------------------- OpenAI 呼び出し
+// ---------------------------------------------------------------- OpenAI 呼び出し（音声だけ）
 
 async function openai(path, init, timeoutMs) {
   const controller = new AbortController();
@@ -127,8 +130,10 @@ async function openai(path, init, timeoutMs) {
   }
 }
 
+/** モデルが使えない（提供終了を含む）ための失敗か。 */
 const isModelProblem = (err) =>
   err?.status === 404 ||
+  err?.status === 410 ||
   err?.code === "unparseable" ||
   err?.code === "model_not_found" ||
   (err?.status === 400 &&
@@ -157,77 +162,47 @@ async function withModels(models, run) {
   throw lastError;
 }
 
-// gpt-5-mini は 2026-12-11 に提供が終わったため外した（毎回むだに1回失敗していた）
-const textModels = () => [
-  env("OPENAI_TEXT_MODEL"),
-  "gpt-4.1-mini",
-  "gpt-4o-mini",
+// 提供終了の予定（OpenAI の廃止表、2026-12-24 確認）:
+//   gpt-audio 2027-01-20（後継 gpt-audio-1.5） / whisper-1 2027-02-26（後継 gpt-transcribe）
+const audioModels = () => [env("OPENAI_AUDIO_MODEL"), "gpt-audio-1.5", "gpt-audio"];
+const transcribeModels = () => [
+  env("OPENAI_TRANSCRIBE_MODEL"),
+  "whisper-1",
+  "gpt-transcribe",
 ];
-const audioModels = () => [
-  env("OPENAI_AUDIO_MODEL"),
-  "gpt-audio",
-  "gpt-4o-audio-preview",
-];
-
-async function structured({
-  system,
-  user,
-  schemaName,
-  schema,
-  timeoutMs = 50000,
-}) {
-  return withModels(textModels(), async (model) => {
-    const body = {
-      model,
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: user },
-      ],
-      response_format: {
-        type: "json_schema",
-        json_schema: { name: schemaName, strict: true, schema },
-      },
-    };
-    if (/^(gpt-5|o\d)/.test(model)) body.reasoning_effort = "low";
-    else body.temperature = 0.3;
-    const data = await openai(
-      "/chat/completions",
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      },
-      timeoutMs,
-    );
-    const content = data?.choices?.[0]?.message?.content;
-    if (!content) throw new Error("AI の応答が空でした。");
-    return JSON.parse(content);
-  });
-}
 
 // ---------------------------------------------------------------- stage=audio
 
 async function transcribe(audio) {
-  const form = new FormData();
-  form.set("file", audio, "shadowing.wav");
-  form.set("model", env("OPENAI_TRANSCRIBE_MODEL") || "whisper-1");
-  form.set("language", "en");
-  form.set("temperature", "0");
-  form.set("response_format", "verbose_json");
-  form.append("timestamp_granularities[]", "word");
-  const data = await openai(
-    "/audio/transcriptions",
-    { method: "POST", body: form },
-    40000,
-  );
-  const words = (data.words ?? [])
-    .filter((w) => w && typeof w.word === "string")
-    .map((w) => ({
-      word: w.word.trim(),
-      start: round2(w.start),
-      end: round2(w.end),
-    }));
-  return { text: String(data.text ?? "").trim(), words };
+  return withModels(transcribeModels(), async (model) => {
+    const form = new FormData();
+    form.set("file", audio, "shadowing.wav");
+    form.set("model", model);
+    if (model === "whisper-1") {
+      // 単語ごとの時刻を返せるのは whisper-1 だけ
+      form.set("language", "en");
+      form.set("temperature", "0");
+      form.set("response_format", "verbose_json");
+      form.append("timestamp_granularities[]", "word");
+    } else {
+      // 時刻がないと、添削画面の「今回の自分」の語句だけの再生は押せなくなる（ほかは動く）
+      form.append("languages[]", "en");
+      form.set("response_format", "json");
+    }
+    const data = await openai(
+      "/audio/transcriptions",
+      { method: "POST", body: form },
+      40000,
+    );
+    const words = (data.words ?? [])
+      .filter((w) => w && typeof w.word === "string")
+      .map((w) => ({
+        word: w.word.trim(),
+        start: round2(w.start),
+        end: round2(w.end),
+      }));
+    return { text: String(data.text ?? "").trim(), words };
+  });
 }
 
 const round2 = (n) => (Number.isFinite(n) ? Math.round(n * 100) / 100 : null);
@@ -591,13 +566,14 @@ const clampScore = (n) =>
 
 const GOOD_COUNT = 3;
 
-async function stageFeedback(ticket) {
+async function stageFeedback(ticket, fast) {
   const { theme, alignment, phrases, text } = evidence(ticket);
-  const result = await structured({
+  const result = await askClaude({
     system: COACH_RULES,
     user: `${text}\n\n上の材料をもとに、添削結果を JSON で作成してください。completeness は再現率（${alignment.rate}%）から大きく外れないこと。`,
-    schemaName: "shadowing_feedback",
     schema: FEEDBACK_SCHEMA,
+    label: "feedback",
+    fast,
   });
 
   const phraseOf = (id) => phrases.find((p) => p.id === id);
@@ -766,9 +742,9 @@ const SOUNDS_SCHEMA = {
   },
 };
 
-async function stageSounds(ticket) {
+async function stageSounds(ticket, fast) {
   const { theme, phrases, text } = evidence(ticket);
-  const result = await structured({
+  const result = await askClaude({
     system: `${COACH_RULES}\n今回は音声変化（connected speech）の評価だけを担当します。
 - flap: t/d が母音に挟まれてラ行のように弾ける
 - linking: 子音で終わる語と母音で始まる語がつながる
@@ -777,8 +753,9 @@ async function stageSounds(ticket) {
 - assimilation: 隣の音に影響されて変わる
 どの語句でどの音声変化が起きるかは【語句の一覧】に書いてあります。一覧に該当がなければ not_applicable、録音から判断できなければ uncertain にしてください。`,
     user: `${text}\n\n5種類の音声変化を評価してください。`,
-    schemaName: "shadowing_sounds",
     schema: SOUNDS_SCHEMA,
+    label: "sounds",
+    fast,
   });
   const soundsIn = (id, feature) =>
     phrases.find((p) => p.id === id)?.sounds.filter((s) => s.feature === feature) ?? [];
@@ -832,12 +809,18 @@ export default async (req, context) => {
       },
       405,
     );
-  if (!env("OPENAI_API_KEY")) {
+  // 録音の聞き取りだけ済ませて採点で止まる（費用だけかかる）ことがないよう、最初に両方を確かめる
+  const missingKey = !claudeKey()
+    ? "ANTHROPIC_API_KEY"
+    : !env("OPENAI_API_KEY")
+      ? "OPENAI_API_KEY"
+      : "";
+  if (missingKey) {
     return json(
       {
         error: {
           code: "not_configured",
-          message: "AI解析の設定（OPENAI_API_KEY）がありません。",
+          message: `AI解析の設定（${missingKey}）がありません。`,
           requestId,
         },
       },
@@ -865,23 +848,34 @@ export default async (req, context) => {
 
 async function runStage(stage, form, requestId) {
   try {
+    const fast = form.get("fast") === "1"; // 前回が時間切れだったときの取り直し
     if (stage === "audio") return await stageAudio(form);
     if (stage === "feedback")
-      return await stageFeedback(readTicket(form.get("ticket")));
+      return await stageFeedback(readTicket(form.get("ticket")), fast);
     if (stage === "sounds")
-      return await stageSounds(readTicket(form.get("ticket")));
+      return await stageSounds(readTicket(form.get("ticket")), fast);
     throw new ApiError(400, "unknown_stage", "解析の段階が正しくありません。");
   } catch (err) {
     if (err instanceof ApiError)
       return { error: { code: err.code, message: err.message, requestId } };
     console.error(`[${requestId}]`, err);
-    const busy = err?.status === 429;
+    if (err?.code === "setup")
+      return {
+        error: {
+          code: "not_configured",
+          message:
+            "採点のAI（Claude）を使えませんでした。APIキーが正しいか、残高があるかを確認してください。",
+          requestId,
+        },
+      };
+    const busy = err?.status === 429 || err?.code === "busy";
+    const slow = err?.code === "slow";
     return {
       error: {
-        code: busy ? "ai_busy" : "ai_failed",
+        code: busy ? "ai_busy" : slow ? "ai_slow" : "ai_failed",
         message: busy
           ? "AIが混み合っています。1分ほど待って、同じ録音を再提出してください。"
-          : err?.name === "AbortError"
+          : slow || err?.name === "AbortError"
             ? "AIの応答が時間内に返りませんでした。同じ録音を再提出してください。"
             : "AI解析で問題が発生しました。同じ録音を再提出してください。",
         requestId,

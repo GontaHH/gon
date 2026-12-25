@@ -15,16 +15,29 @@ const idOf = (text) => {
   assert.ok(phrase, text);
   return phrase.id;
 };
+// Claude の応答を差し替えるとき用（null なら、いつもの採点結果を返す）
+let claudeReply = null;
+const claudeMessage = (text, stop_reason = "end_turn") => ({
+  id: "msg_test",
+  type: "message",
+  role: "assistant",
+  // 考えた部分（中身は空で届く）が先に来ても、答えの文字だけを読むこと
+  content: [{ type: "thinking", thinking: "", signature: "x" }, { type: "text", text }],
+  stop_reason,
+  usage: { input_tokens: 10, output_tokens: 20 },
+});
 const store = memoryStore();
 useStore(() => store);
 
 before(() => {
   process.env.OPENAI_API_KEY = "test-key";
+  process.env.ANTHROPIC_API_KEY = "test-claude-key";
+  delete process.env.ANTHROPIC_BASE_URL;
   globalThis.fetch = async (url, init) => {
     const path = new URL(url).pathname;
     const body = typeof init.body === "string" ? JSON.parse(init.body) : null;
-    calls.push({ path, model: body?.model, body });
-    const reply = (data) => new Response(JSON.stringify(data), { status: 200 });
+    calls.push({ host: new URL(url).host, path, model: body?.model ?? init.body?.get?.("model"), body });
+    const reply = (data) => Response.json(data);
     if (path.endsWith("/audio/transcriptions")) {
       const words = theme.script.split(/\s+/).filter((_, i) => i !== 3);
       return reply({
@@ -38,7 +51,7 @@ before(() => {
     }
     if (body?.messages?.some((m) => Array.isArray(m.content) && m.content.some((c) => c.type === "input_audio"))) {
       // 最初の音声モデルは使えない想定 → 次の候補に切り替わること
-      if (body.model === "gpt-audio")
+      if (body.model === "gpt-audio-1.5")
         return new Response(
           JSON.stringify({ error: { code: "model_not_found", message: "no" } }),
           { status: 404 },
@@ -54,7 +67,9 @@ before(() => {
         ],
       });
     }
-    const schema = body.response_format.json_schema.name;
+    assert.equal(new URL(url).host, "api.anthropic.com");
+    assert.equal(path, "/v1/messages");
+    const isFeedback = "scores" in body.output_config.format.schema.properties;
     const item = (type, targetText, extra) => ({
       type,
       phraseId: idOf(targetText),
@@ -64,7 +79,7 @@ before(() => {
       ...extra,
     });
     const content =
-      schema === "shadowing_feedback"
+      isFeedback
         ? {
             scores: { accuracy: 81.4, fluency: 70, completeness: 140, prosody: 66 },
             coachComment: "講評",
@@ -93,7 +108,8 @@ before(() => {
               { phraseId: idOf("We may disagree"), feature: "flap", status: "good" },
             ],
           };
-    return reply({ choices: [{ message: { content: JSON.stringify(content) } }] });
+    if (claudeReply) return claudeReply(body, init);
+    return reply(claudeMessage(JSON.stringify(content)));
   };
 });
 
@@ -121,7 +137,7 @@ test("3段階の解析が通り、結果が整えられる", async () => {
   assert.equal(first.status, 200, JSON.stringify(first.body));
   assert.ok(first.body.ticket && first.body.expiresAt > Date.now());
   assert.ok(
-    calls.some((c) => c.model === "gpt-4o-audio-preview"),
+    calls.some((c) => c.model === "gpt-audio"),
     "音声モデルが次の候補に切り替わる",
   );
 
@@ -168,7 +184,7 @@ test("3段階の解析が通り、結果が整えられる", async () => {
   ]);
 });
 
-test("同じ提出を取り直しても、OpenAI の呼び出しは増えない", async () => {
+test("同じ提出を取り直しても、AI の呼び出しは増えない", async () => {
   const jobId = createJobId();
   const audio = new Blob([new Uint8Array(5000)], { type: "audio/wav" });
   const send = () => post({ stage: "audio", audio, themeId: theme.id, attemptNo: "1", jobId });
@@ -217,16 +233,138 @@ test("存在しない課題は拒否される", async () => {
 });
 
 test("添削の指示：AI には語句の番号だけを選ばせ、発音のカタカナは書かせない", () => {
-  const sent = calls.find((c) => c.body?.response_format?.json_schema?.name === "shadowing_feedback");
-  assert.equal(sent.model, "gpt-4.1-mini");
-  const { schema, strict } = sent.body.response_format.json_schema;
-  assert.equal(strict, true);
+  const sent = calls.find((c) => c.body?.output_config?.format.schema.properties.scores);
+  assert.equal(sent.model, "claude-opus-5-6");
+  const { schema, type } = sent.body.output_config.format;
+  assert.equal(type, "json_schema");
+  assert.equal(sent.body.output_config.effort, "low");
+  for (const removed of ["temperature", "top_p", "thinking"]) assert.ok(!(removed in sent.body), removed);
   const item = schema.properties.feedback.items;
   assert.deepEqual(item.required, ["type", "phraseId", "category", "label", "observation"]);
   assert.deepEqual(Object.keys(item.properties).sort(), [...item.required].sort());
   assert.doesNotMatch(JSON.stringify(schema), /katakana/i);
-  const [rules, material] = sent.body.messages.map((m) => m.content);
+  const rules = sent.body.system;
+  const material = sent.body.messages[0].content;
   assert.match(rules, /0〜3 件/, "件数を埋めるために作らない");
   assert.match(rules, /カタカナの発音は、どの項目にも書かない/);
   assert.ok(material.includes("0: We may disagree [ウィ メイ ディサグリー]"));
+});
+
+// ---------------------------------------------------------------- Claude への切り替え
+
+const newTicket = async () => {
+  const audio = new Blob([new Uint8Array(5000)], { type: "audio/wav" });
+  return (await post({ stage: "audio", audio, themeId: theme.id, attemptNo: "1" })).body.ticket;
+};
+const withClaude = async (reply, run) => {
+  claudeReply = reply;
+  try {
+    return await run();
+  } finally {
+    claudeReply = null;
+  }
+};
+const apiError = (status, type, message) => () =>
+  Response.json({ type: "error", error: { type, message } }, { status });
+
+test("録音は OpenAI だけに送り、Claude には文字だけを送る", async () => {
+  const from = calls.length;
+  const ticket = await newTicket();
+  await post({ stage: "feedback", ticket });
+  await post({ stage: "sounds", ticket });
+  const sent = calls.slice(from);
+  const claude = sent.filter((c) => c.host === "api.anthropic.com");
+  assert.equal(claude.length, 2);
+  claude.forEach((c) => {
+    assert.equal(typeof c.body.messages[0].content, "string");
+    assert.doesNotMatch(JSON.stringify(c.body), /input_audio|base64/);
+  });
+  assert.ok(sent.filter((c) => c.host === "api.openai.com").every((c) => c.path.includes("audio") || c.model.includes("audio")));
+});
+
+test("Claude のキーがなければ、録音を送る前に止める", async () => {
+  const audio = new Blob([new Uint8Array(5000)], { type: "audio/wav" });
+  const before = calls.length;
+  const key = process.env.ANTHROPIC_API_KEY;
+  try {
+    delete process.env.ANTHROPIC_API_KEY;
+    const none = await post({ stage: "audio", audio, themeId: theme.id });
+    assert.equal(none.body.error.code, "not_configured");
+    assert.match(none.body.error.message, /ANTHROPIC_API_KEY/);
+    // Netlify が自動で入れるキー（クレジット払い）は使わない
+    process.env.ANTHROPIC_API_KEY = "injected";
+    process.env.ANTHROPIC_BASE_URL = "https://example.netlify.app/.netlify/ai";
+    const gateway = await post({ stage: "audio", audio, themeId: theme.id });
+    assert.equal(gateway.body.error.code, "not_configured");
+  } finally {
+    process.env.ANTHROPIC_API_KEY = key;
+    delete process.env.ANTHROPIC_BASE_URL;
+  }
+  assert.equal(calls.length, before);
+});
+
+test("採点が時間内に終わらなければ ai_slow を返し、fast の取り直しは速いモデルで採点する", async () => {
+  const ticket = await newTicket();
+  const slow = await withClaude(
+    () => {
+      throw Object.assign(new Error("timed out"), { name: "AbortError" });
+    },
+    () => post({ stage: "feedback", ticket }),
+  );
+  assert.equal(slow.body.error.code, "ai_slow");
+  const fast = await post({ stage: "feedback", ticket, fast: "1" });
+  assert.ok(fast.body.assessment);
+  assert.equal(calls.at(-1).model, "claude-sonnet-5-6");
+});
+
+test("Claude のエラーを、やり直せるものとキー・残高の問題に分ける", async () => {
+  const ticket = await newTicket();
+  const code = async (reply) => {
+    const from = calls.length;
+    const { body } = await withClaude(reply, () => post({ stage: "sounds", ticket }));
+    assert.equal(calls.length - from, 1, "サーバー側では重ねてやり直さない");
+    return body.error.code;
+  };
+  assert.equal(await code(apiError(429, "rate_limit_error", "slow down")), "ai_busy");
+  assert.equal(await code(apiError(529, "overloaded_error", "Overloaded")), "ai_busy");
+  assert.equal(await code(apiError(500, "api_error", "oops")), "ai_failed");
+  assert.equal(await code(apiError(401, "authentication_error", "invalid x-api-key")), "not_configured");
+  assert.equal(
+    await code(apiError(400, "invalid_request_error", "Your credit balance is too low to access the Anthropic API.")),
+    "not_configured",
+  );
+});
+
+test("途中で終わった Claude の答えは、JSON として読めても使わない", async () => {
+  const ticket = await newTicket();
+  for (const reason of ["refusal", "max_tokens", "schema_enforcement_failed"]) {
+    const { body } = await withClaude(
+      () => Response.json(claudeMessage('{"soundChecks":[],"soundMarks":[]}', reason)),
+      () => post({ stage: "sounds", ticket }),
+    );
+    assert.equal(body.error.code, "ai_failed", reason);
+  }
+});
+
+test("whisper-1 の提供が終わっても、後継の文字起こしで採点まで進む", async () => {
+  const usual = globalThis.fetch;
+  const forms = [];
+  globalThis.fetch = async (url, init) => {
+    if (!String(url).endsWith("/audio/transcriptions")) return usual(url, init);
+    forms.push(init.body);
+    return init.body.get("model") === "whisper-1"
+      ? Response.json({ error: { code: "model_not_found", message: "The model `whisper-1` has been deprecated" } }, { status: 404 })
+      : Response.json({ text: theme.script });
+  };
+  try {
+    const { body } = await post({ stage: "feedback", ticket: await newTicket() });
+    assert.equal(body.assessment.transcript, theme.script);
+    assert.deepEqual(body.assessment.words, [], "単語ごとの時刻はない");
+  } finally {
+    globalThis.fetch = usual;
+  }
+  assert.deepEqual(forms.map((f) => f.get("model")), ["whisper-1", "gpt-transcribe"]);
+  assert.equal(forms[1].get("response_format"), "json");
+  assert.equal(forms[1].get("languages[]"), "en");
+  assert.equal(forms[1].get("language"), null);
 });

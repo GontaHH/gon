@@ -17,6 +17,7 @@ const STAGE_TIMEOUT_MS = 58000;
 const RETRY_BY_CODE = {
   still_running: "running",
   ai_busy: "busy",
+  ai_slow: "slow",
   ai_failed: "failed",
   bad_request: "connection",
 };
@@ -25,6 +26,7 @@ const RETRY_PLAN = {
   connection: [500, 1500, 3000, 5000, 8000, 12000],
   running: [1000, 1000, 1000, 1000],
   busy: [15000, 30000],
+  slow: [500],
   failed: [1500],
 };
 
@@ -72,7 +74,10 @@ export async function submitStage(
   const used = {};
   for (;;) {
     try {
-      return await call(stage, makeForm());
+      const form = makeForm();
+      // 採点が時間内に終わらなかったら、次は速いモデルで採点してもらう
+      if (used.slow) form.set("fast", "1");
+      return await call(stage, form);
     } catch (error) {
       const kind = error.retry;
       const count = used[kind] ?? 0;

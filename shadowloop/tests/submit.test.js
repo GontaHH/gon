@@ -72,3 +72,15 @@ test("callAnalyzeStage は、途中で切れた応答を通信切れとして扱
   globalThis.fetch = async () => new Response('   {"assess');
   await assert.rejects(callAnalyzeStage("feedback", new FormData()), (e) => e.retry === "connection");
 });
+
+test("採点が時間切れなら、1回だけ速いモデルに切り替えて取り直す", async () => {
+  const sent = [];
+  globalThis.fetch = async (_url, init) => {
+    sent.push(init.body.get("fast"));
+    return Response.json(
+      sent.length === 1 ? { error: { code: "ai_slow", message: "時間切れ" } } : { assessment: { ok: true } },
+    );
+  };
+  assert.deepEqual(await submitStage("feedback", form("x"), quick), { assessment: { ok: true } });
+  assert.deepEqual(sent, [null, "1"]);
+});
