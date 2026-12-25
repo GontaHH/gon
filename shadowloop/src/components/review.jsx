@@ -20,9 +20,7 @@ import {
 import { findPhraseRange, scriptWords } from "../lib/align";
 import { scriptPhrases } from "../lib/pronunciation";
 import { SoundGuide, resultLine } from "./guide";
-import { SOUND_CHECK_STATUS_LABELS, SOUND_FEATURE_LABELS } from "../lib/labels";
 import {
-  SOUND_MARK_SHORT,
   WORD_ISSUE_LABELS,
   WORD_STATUS_LABELS,
   rangeTime,
@@ -208,12 +206,6 @@ export function ReviewSummary({ review }) {
   );
 }
 
-const FILTERS = [
-  { key: "all", label: "すべて" },
-  { key: "words", label: "発音" },
-  { key: "sounds", label: "音声変化" },
-];
-
 /** 単語ごとの記録。語をタップすると詳細と、自分の録音の聴き比べ。 */
 export function MarkedScript({
   script,
@@ -225,17 +217,8 @@ export function MarkedScript({
   previousRecordingUrl,
 }) {
   const words = useMemo(() => scriptWords(script), [script]);
-  const [filter, setFilter] = useState("all");
   const [selected, setSelected] = useState(null);
   const player = useSegmentPlayer();
-
-  const markAt = useMemo(() => {
-    const map = new Map();
-    review.soundMarks.forEach((mark) => {
-      for (let i = mark.start; i <= mark.end; i += 1) map.set(i, mark);
-    });
-    return map;
-  }, [review.soundMarks]);
 
   const feedbackRanges = useMemo(
     () =>
@@ -250,14 +233,10 @@ export function MarkedScript({
 
   const selection = useMemo(() => {
     if (selected === null) return null;
-    const mark = markAt.get(selected);
     const related = feedbackRanges.filter(
       ({ range }) => range.start <= selected && selected <= range.end,
     );
-    let range = mark
-      ? { start: mark.start, end: mark.end }
-      : { start: selected, end: selected };
-    if (!mark && related[0]) range = related[0].range;
+    let range = related[0]?.range ?? { start: selected, end: selected };
     // 1語だけだと聴き比べにくいので、前後を含める
     if (range.start === range.end)
       range = {
@@ -275,14 +254,13 @@ export function MarkedScript({
         .replace(/[.,!?;:]+$/, ""),
       word: review.words[selected],
       wordText: words[selected],
-      mark,
       related: related.map((entry) => entry.item),
       guide:
         scriptPhrases(script).find((p) => p.start <= selected && selected <= p.end) ??
         null,
       notes,
     };
-  }, [selected, markAt, feedbackRanges, review.words, words, script]);
+  }, [selected, feedbackRanges, review.words, words, script]);
 
   // 書き込みのある語句の、固定の読み。語句の最後の語の後ろに出す
   const kanaAfter = useMemo(() => {
@@ -296,9 +274,6 @@ export function MarkedScript({
     return map;
   }, [review.words, script]);
 
-  const showWords = filter !== "sounds";
-  const showSounds = filter !== "words";
-
   return (
     <section className="marked-script-card">
       <div className="marked-script-head">
@@ -306,50 +281,19 @@ export function MarkedScript({
           <small>WORD BY WORD</small>
           <h3>単語ごとの記録</h3>
         </div>
-        <div
-          className="segmented-control"
-          role="group"
-          aria-label="書き込みの表示"
-        >
-          {FILTERS.map((item) => (
-            <button
-              key={item.key}
-              className={filter === item.key ? "is-active" : ""}
-              onClick={() => setFilter(item.key)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
       </div>
       <ul className="marked-legend">
-        {showWords && (
-          <>
-            <li className="lg-unclear">別の音・不明瞭</li>
-            <li className="lg-missing">抜け</li>
-            <li className="lg-prosody">強勢・リズム</li>
-          </>
-        )}
-        {showSounds && (
-          <>
-            <li className="lg-sound-good">音声変化 できた</li>
-            <li className="lg-sound-improve">音声変化 要練習</li>
-          </>
-        )}
+        <li className="lg-unclear">別の音・不明瞭</li>
+        <li className="lg-missing">抜け</li>
+        <li className="lg-prosody">強勢・リズム</li>
       </ul>
       <p className="marked-script" lang="en-US">
         {words.map((text, index) => {
           const word = review.words[index] ?? { status: "ok" };
-          const mark = showSounds ? markAt.get(index) : null;
-          const linkNext =
-            mark && mark.feature === "linking" && index < mark.end;
           const classes = [
             "mw",
-            showWords && word.status !== "ok" ? `mw-${word.status}` : "",
-            mark ? `sm sm-${mark.status}` : "",
-            mark && index === mark.start ? "sm-first" : "",
-            mark && index === mark.end ? "sm-last" : "",
-            showWords && word.notes?.length ? "has-note" : "",
+            word.status !== "ok" ? `mw-${word.status}` : "",
+            word.notes?.length ? "has-note" : "",
             selection &&
             index >= selection.range.start &&
             index <= selection.range.end
@@ -366,28 +310,15 @@ export function MarkedScript({
                   className={classes}
                   onClick={() => setSelected(selected === index ? null : index)}
                 >
-                  {mark && index === mark.start && (
-                    <sup
-                      className={`sm-tag sm-tag-${mark.feature}`}
-                      aria-label={SOUND_FEATURE_LABELS[mark.feature]}
-                    >
-                      {SOUND_MARK_SHORT[mark.feature]}
-                    </sup>
-                  )}
                   {text}
                 </button>
-                {linkNext && (
-                  <span className="link-arc" aria-hidden="true">
-                    ‿
-                  </span>
-                )}
-                {showWords && kanaAfter.has(index) && (
+                {kanaAfter.has(index) && (
                   <span className="mw-kana" lang="ja">
                     {kanaAfter.get(index)}
                   </span>
                 )}
               </span>
-              {linkNext ? "" : " "}
+              {" "}
             </Fragment>
           );
         })}
@@ -420,14 +351,6 @@ export function MarkedScript({
                 </>
               )}
             </li>
-            {selection.mark && (
-              <li className={`fact-sound-${selection.mark.status}`}>
-                <strong>{SOUND_FEATURE_LABELS[selection.mark.feature]}</strong>
-                ：
-                {SOUND_CHECK_STATUS_LABELS[selection.mark.status] ??
-                  selection.mark.status}
-              </li>
-            )}
             {selection.notes.map((note, index) => (
               <li key={index} className="fact-note">
                 <strong>{WORD_ISSUE_LABELS[note.issue] ?? "書き込み"}</strong>：

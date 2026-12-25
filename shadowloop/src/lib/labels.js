@@ -42,10 +42,3 @@ export const SOUND_FEATURE_LABELS = {
   rhythm: `リズム`,
   intonation: `イントネーション`,
 };
-
-export const SOUND_CHECK_STATUS_LABELS = {
-  good: `できている`,
-  improve: `次にそろえる`,
-  uncertain: `判定できず`,
-  not_applicable: `該当なし`,
-};

@@ -43,7 +43,7 @@ test("振り返りのメモ：以前の版が保存した「改善・継続」�
 });
 
 test("単語ごとの記録（英文の全体に印が付く画面）には、お手本の声を出すボタンがない", () => {
-  const result = buildReview(theme.script, { transcript: "We may disagree", wordMarks: [], soundMarks: [] });
+  const result = buildReview(theme.script, { transcript: "We may disagree", wordMarks: [] });
   assert.doesNotMatch(html(review.MarkedScript, { script: theme.script, review: result, feedback: items }), /お手本/);
   assert.doesNotMatch(html(review.CompareButtons, { phrase: "we need", player: {}, model: false }), /お手本/);
   assert.doesNotMatch(html(review.ReviewSummary, { review: result }), COMPARE);

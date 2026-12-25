@@ -192,15 +192,6 @@
 .lg-prosody::before {
   text-decoration: underline dotted #7a62d1 3px;
 }
-.lg-sound-good::before,
-.lg-sound-improve::before {
-  border-radius: 4px;
-  background: #dbe5f3;
-}
-.lg-sound-improve::before {
-  background: #fbe6c2;
-}
-
 .marked-script {
   margin: 14px 0 0;
   font-family: Georgia, "Times New Roman", serif;
@@ -251,55 +242,8 @@
   border-radius: 50%;
   background: #7a62d1;
 }
-.mw.sm {
-  border-radius: 0;
-}
-.mw.sm-good {
-  background: #dbe5f3;
-}
-.mw.sm-improve {
-  background: #fbe6c2;
-}
-.mw.sm-uncertain {
-  background: #eef0ed;
-}
-.mw.sm-first {
-  border-top-left-radius: 8px;
-  border-bottom-left-radius: 8px;
-}
-.mw.sm-last {
-  border-top-right-radius: 8px;
-  border-bottom-right-radius: 8px;
-}
 .mw.is-selected {
   box-shadow: inset 0 -0.55em 0 #f7dc9a;
-}
-.sm-tag {
-  position: absolute;
-  top: -1.05em;
-  left: 0;
-  font-family: "Avenir Next", "Hiragino Sans", sans-serif;
-  font-size: 0.46em;
-  font-weight: 850;
-  line-height: 1;
-  padding: 2px 5px;
-  border-radius: 999px;
-  color: #fff;
-  background: var(--teal);
-}
-.sm-improve .sm-tag {
-  background: var(--coral);
-}
-.sm-uncertain .sm-tag {
-  background: #8a95a3;
-}
-.link-arc {
-  display: inline-block;
-  width: 0.5em;
-  text-align: center;
-  color: var(--teal);
-  font-weight: 700;
-  transform: translateY(0.35em);
 }
 .marked-hint,
 .marked-footnote {
@@ -363,8 +307,7 @@
 .mark-detail-facts .fact-unclear {
   border-color: #f0a23b;
 }
-.mark-detail-facts .fact-missing,
-.mark-detail-facts .fact-sound-improve {
+.mark-detail-facts .fact-missing {
   border-color: var(--coral);
 }
 .mark-detail-facts .fact-prosody,

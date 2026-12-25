@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { THEMES, THEME_BY_ID } from "../src/data/themes.js";
 import { PHRASES, PHRASE_CUTS } from "../src/data/pronunciation.js";
 import { scriptWords, findPhraseRange } from "../src/lib/align.js";
-import { guideFor, scriptPhrases, soundRange, withGuide } from "../src/lib/pronunciation.js";
+import { guideFor, scriptPhrases, withGuide } from "../src/lib/pronunciation.js";
 import { buildAll } from "../scripts/build-pronunciation.mjs";
 
 test("全課題の全文に、固定の発音がすき間なくある", () => {
@@ -74,15 +74,6 @@ test("用意のない英文・語句は、そのまま返す", () => {
   assert.deepEqual(scriptPhrases("Hola, ¿qué tal?"), []);
   assert.equal(withGuide("Hola, ¿qué tal?", item), item);
   assert.equal(guideFor(THEMES[0].script, "not in script"), null);
-});
-
-test("音声変化の印の位置は、必ずその語句の中になる", () => {
-  for (const theme of THEMES)
-    for (const p of scriptPhrases(theme.script))
-      for (const s of p.sounds) {
-        const range = soundRange(theme.script, p, s);
-        assert.ok(range.start >= p.start && range.end <= p.end, `${theme.id}: ${s.targetText}`);
-      }
 });
 
 test("同じ課題の中で同じ語句が2回出ても、最初の位置が引ける", () => {

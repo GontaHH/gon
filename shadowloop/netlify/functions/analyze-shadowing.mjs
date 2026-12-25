@@ -1,10 +1,9 @@
-// シャドーイング録音の 採点の API（/api/analyze-shadowing）
+// シャドーイング録音の採点の API（/api/analyze-shadowing）
 //
-// 画面からは 3 段階で呼ばれる（1 回あたりの実行時間を短く保つため）。
+// 画面からは 2 段階で呼ばれる（1 回あたりの実行時間を短く保つため）。
 //   stage=audio    録音を受け取り、①単語タイムスタンプ付きの文字起こし ②音声を直接聴いた発音メモ を作る（OpenAI）。
 //                  結果は署名付きの「チケット」にまとめて返す（サーバーに録音は保存しない）。
-//   stage=feedback チケットから、スコア・Good 3件・Development 0〜3件・単語ごとの書き込み・講評を作る（Claude）。
-//   stage=sounds   チケットから、5 種類の音声変化（フラップ・連結・弱形・脱落・同化）の評価を作る（Claude）。
+//   stage=feedback チケットから、スコア・語句のメモ・単語ごとの書き込み・まとめを作る（Claude）。
 //
 // Claude API は音声を受け取れないため、録音は OpenAI だけに送り、Claude には文字の材料だけを送る。
 //
@@ -29,7 +28,7 @@ import {
   findPhraseRange,
   normalizeToken,
 } from "../../src/lib/align.js";
-import { scriptPhrases, soundRange } from "../../src/lib/pronunciation.js";
+import { scriptPhrases } from "../../src/lib/pronunciation.js";
 import { askClaude, claudeKey } from "../lib/claude.mjs";
 import { cleanUpJobs, runOnce } from "../lib/jobs.mjs";
 
@@ -645,84 +644,22 @@ export function phraseEvidence(script, alignment, listening, phrase) {
   };
 }
 
-// ---------------------------------------------------------------- stage=sounds
+// ---------------------------------------------------------------- stage=sounds（今の画面は呼ばない）
 
-const SOUND_FEATURES = [
-  "flap",
-  "linking",
-  "reduction",
-  "elision",
-  "assimilation",
-];
-
-const SOUNDS_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  required: ["soundMarks"],
-  properties: {
-    soundMarks: {
-      type: "array",
-      description:
-        "一覧に書かれている音声変化のうち、できていたか(good)・できていなかったか(improve)を判定できた箇所を最大16件。",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["phraseId", "feature", "status"],
-        properties: {
-          phraseId,
-          feature: { type: "string", enum: SOUND_FEATURES },
-          status: { type: "string", enum: ["good", "improve", "uncertain"] },
-        },
-      },
-    },
-  },
+/**
+ * 更新の前から開いたままの画面は、この形の答えがそろわないと提出を失敗にする。
+ * AI は呼ばず、「判定なし」だけを返す。前の版の画面が残っていないと言えるようになったら消してよい。
+ */
+const RETIRED_SOUNDS = {
+  soundMarks: [],
+  soundChecks: ["flap", "linking", "reduction", "elision", "assimilation"].map((feature) => ({
+    feature,
+    status: "uncertain",
+    targetText: "",
+    observation: "",
+    explanation: "",
+  })),
 };
-
-async function stageSounds(ticket, fast) {
-  const { theme, phrases, text } = evidence(ticket);
-  const result = await askClaude({
-    system: `${COACH_RULES}\n今回は音声変化（connected speech）の評価だけを担当します。
-- flap: t/d が母音に挟まれてラ行のように弾ける
-- linking: 子音で終わる語と母音で始まる語がつながる
-- reduction: 機能語が弱く短くなる
-- elision: 音が脱落する・破裂させない
-- assimilation: 隣の音に影響されて変わる
-どの語句でどの音声変化が起きるかは【語句の一覧】に書いてあります。一覧に書かれている音声変化だけを選び、録音から判断できなければ uncertain にしてください。`,
-    user: `${text}\n\n音声変化ができていたかを、箇所ごとに評価してください。`,
-    schema: SOUNDS_SCHEMA,
-    label: "sounds",
-    fast,
-  });
-  const soundsIn = (id, feature) =>
-    phrases.find((p) => p.id === id)?.sounds.filter((s) => s.feature === feature) ?? [];
-  const soundMarks = result.soundMarks
-    .flatMap((m) =>
-      soundsIn(m.phraseId, m.feature)
-        .slice(0, 1)
-        .map((s) => ({
-          targetText: s.targetText.split(" / ")[0],
-          ...soundRange(theme.script, phrases.find((p) => p.id === m.phraseId), s),
-          feature: m.feature,
-          status: m.status,
-        })),
-    )
-    .slice(0, 16);
-  return {
-    soundMarks,
-    // 今の画面は使わない。更新の前から開いたままの画面は、この5件がそろわないと提出を失敗にするため残す
-    // （AI には作らせず、soundMarks から組み立てる）
-    soundChecks: SOUND_FEATURES.map((feature) => {
-      const mark = soundMarks.find((m) => m.feature === feature);
-      return {
-        feature,
-        status: mark?.status ?? "uncertain",
-        targetText: mark?.targetText ?? "",
-        observation: "",
-        explanation: "",
-      };
-    }),
-  };
-}
 
 // ---------------------------------------------------------------- 入口
 
@@ -782,7 +719,7 @@ async function runStage(stage, form, requestId) {
     if (stage === "feedback")
       return await stageFeedback(readTicket(form.get("ticket")), fast);
     if (stage === "sounds")
-      return await stageSounds(readTicket(form.get("ticket")), fast);
+      return readTicket(form.get("ticket")) && RETIRED_SOUNDS;
     throw new ApiError(400, "unknown_stage", "解析の段階が正しくありません。");
   } catch (err) {
     if (err instanceof ApiError)

@@ -182,16 +182,6 @@ export function guideFor(script, targetText) {
   return best;
 }
 
-/** 語句の中で、その音声変化が起きる語の範囲（英文全体での語の番号）。 */
-export function soundRange(script, phrase, sound) {
-  const words = scriptWords(script).slice(phrase.start, phrase.end + 1).map(normalizeToken);
-  const target = sound.targetText.split(" / ")[0].split(" ").map(normalizeToken);
-  for (let i = 0; i + target.length <= words.length; i += 1)
-    if (target.every((token, k) => words[i + k] === token))
-      return { start: phrase.start + i, end: phrase.start + i + target.length - 1 };
-  return { start: phrase.start, end: phrase.end };
-}
-
 /**
  * 添削の1件に、固定の発音を付ける。過去の記録も、保存されている AI の読みではなく
  * 固定の語句・読み・解説に置き換わる。用意のない語句はそのまま返す。

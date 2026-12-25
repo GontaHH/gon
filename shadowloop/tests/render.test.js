@@ -54,7 +54,7 @@ const attempt = (attemptNo) => ({
     { id: "i", type: "IMPROVE", status: "continued", targetText: "we need today", category: "linking", label: "連結", observation: "o", finding: "need が聞き取れませんでした。" },
   ],
   transcript: words.join(" "),
-  review: buildReview(theme.script, { transcript: words.join(" "), wordMarks: [], soundMarks: [] }),
+  review: buildReview(theme.script, { transcript: words.join(" "), wordMarks: [] }),
 });
 const store = { progress: { [theme.id]: { attempts: [attempt(1), attempt(2)], mastered: false } } };
 const render = (preset) => {
@@ -70,7 +70,7 @@ test("すべての画面が組み立てられ、前の回との比較や前の�
     for (const saved of [{}, store])
       for (const step of ["notes", "listen"]) {
         const out = text(render({ view, step, store: saved }));
-        assert.ok(out.length > 100, view);
+        assert.ok(out.length > 40, view);
         assert.doesNotMatch(
           out,
           /改善されて|継続課題|前回から|前回より|直りました|平均改善幅|解決した指摘|Good Point|Development Point|お疲れ様|添削/,

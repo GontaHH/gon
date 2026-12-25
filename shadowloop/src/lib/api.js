@@ -1,4 +1,4 @@
-// /api/analyze-shadowing を 3 段階（audio → feedback と sounds を並行）で呼び出す。
+// /api/analyze-shadowing を 2 段階（audio → feedback）で呼び出す。
 //
 // iPhone では、採点中に画面が消える・別のアプリに移る・回線が切り替わると通信が切れる。
 // サーバーは切れたあとも採点を続けて結果を保存するので、同じ jobId で取り直せば続きを受け取れる
@@ -7,7 +7,6 @@
 const STAGE_LABELS = {
   audio: "音声の聞き取り",
   feedback: "採点",
-  sounds: "音声変化の評価",
 };
 
 // サーバー側の上限（60秒）より少し短く待つ
@@ -156,12 +155,11 @@ function startOver(cache) {
   delete cache.ticket;
   delete cache.expiresAt;
   delete cache.assessment;
-  delete cache.sounds;
   cache.jobId = createJobId();
 }
 
 /**
- * 3 段階の解析を進める。cache には途中結果が残るので、失敗後に同じ録音を再提出すると続きから再開できる。
+ * 2 段階の解析を進める。cache には途中結果が残るので、失敗後に同じ録音を再提出すると続きから再開できる。
  * @param {object} cache 同じ録音のあいだ使い回すオブジェクト
  * @param {(stage:string, ticket?:string) => Promise<any>} call
  * @param {(percent:number, message:string) => void} onProgress
@@ -183,57 +181,24 @@ export async function runAnalysisPipeline(cache, call, onProgress, restarted = f
     cache.expiresAt = result.expiresAt;
   }
 
-  onProgress(
-    45,
-    "2/2 スクリプトへの書き込み・講評と、音声変化を評価しています",
-  );
-  const jobs = [];
   if (!cache.assessment) {
-    jobs.push(
-      call("feedback", cache.ticket).then((result) => {
-        if (!result.assessment)
-          throw new Error(
-            "採点の結果を取得できませんでした。もう一度提出してください。",
-          );
-        cache.assessment = result.assessment;
-        onProgress(
-          75,
-          cache.sounds
-            ? "振り返りのメモをまとめています"
-            : "採点が完了。音声変化の評価を待っています",
+    onProgress(45, "2/2 録音のまとめと、語句ごとのメモを作っています");
+    try {
+      const result = await call("feedback", cache.ticket);
+      if (!result.assessment)
+        throw new Error(
+          "採点の結果を取得できませんでした。もう一度提出してください。",
         );
-      }),
-    );
-  }
-  if (!cache.sounds) {
-    jobs.push(
-      call("sounds", cache.ticket).then((result) => {
-        if (!Array.isArray(result.soundMarks))
-          throw new Error(
-            "音声変化の評価を取得できませんでした。もう一度提出してください。",
-          );
-        cache.sounds = { soundMarks: result.soundMarks };
-        onProgress(
-          75,
-          cache.assessment
-            ? "振り返りのメモをまとめています"
-            : "音声変化の評価が完了。採点を待っています",
-        );
-      }),
-    );
-  }
-  const failed = (await Promise.allSettled(jobs)).find(
-    (r) => r.status === "rejected",
-  );
-  if (failed) {
-    if (["invalid_ticket", "expired_ticket"].includes(failed.reason?.code)) {
-      // 途中結果の有効期限（15分）が切れるほど長く中断したときは、1度だけ最初からやり直す
-      startOver(cache);
-      if (!restarted) return runAnalysisPipeline(cache, call, onProgress, true);
+      cache.assessment = result.assessment;
+    } catch (error) {
+      if (["invalid_ticket", "expired_ticket"].includes(error?.code)) {
+        // 途中結果の有効期限（15分）が切れるほど長く中断したときは、1度だけ最初からやり直す
+        startOver(cache);
+        if (!restarted) return runAnalysisPipeline(cache, call, onProgress, true);
+      }
+      throw error;
     }
-    throw failed.reason;
   }
-  if (!cache.assessment || !cache.sounds)
-    throw new Error("評価が完了していません。もう一度提出してください。");
-  return { ...cache.assessment, ...cache.sounds };
+  onProgress(75, "振り返りのメモをまとめています");
+  return cache.assessment;
 }
