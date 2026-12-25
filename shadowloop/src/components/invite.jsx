@@ -52,7 +52,7 @@ function InviteForm({ onReady }) {
       <DialogHeader>
         <DialogTitle>採点を始める前に</DialogTitle>
         <DialogDescription>
-          いまは招待した方だけの試用です。採点は1日2回まで、無料で使えます。
+          いまは招待した方だけの試用です。招待した方の採点は1日1回まで、無料で使えます。
         </DialogDescription>
       </DialogHeader>
       <label>

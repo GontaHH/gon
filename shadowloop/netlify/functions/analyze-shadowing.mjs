@@ -17,7 +17,7 @@
 // AI を動かす直前に確かめる（lib/usage.mjs）。
 //
 // 必要な環境変数: ANTHROPIC_API_KEY（採点） / OPENAI_API_KEY（録音の聞き取り） / INVITE_CODES（招待コード）
-// 任意: COACH_MODEL / COACH_EFFORT / COACH_FAST_MODEL / OPENAI_AUDIO_MODEL / OPENAI_TRANSCRIBE_MODEL / TICKET_SECRET
+// 任意: COACH_MODEL / COACH_EFFORT / OPENAI_AUDIO_MODEL / OPENAI_TRANSCRIBE_MODEL / TICKET_SECRET
 
 import {
   createHash,
@@ -526,14 +526,13 @@ const clampScore = (n) =>
 
 const GOOD_COUNT = 3;
 
-async function stageFeedback(ticket, fast) {
+async function stageFeedback(ticket) {
   const { theme, alignment, phrases, text } = evidence(ticket);
   const result = await askClaude({
     system: COACH_RULES,
     user: `${text}\n\n上の材料をもとに、採点結果を JSON で作成してください。completeness は再現率（${alignment.rate}%）から大きく外れないこと。`,
     schema: FEEDBACK_SCHEMA,
     label: "feedback",
-    fast,
   });
 
   const phraseOf = (id) => phrases.find((p) => p.id === id);
@@ -728,12 +727,11 @@ export default async (req, context) => {
 
 async function runStage(stage, form, requestId, usage) {
   try {
-    const fast = form.get("fast") === "1"; // 前回が時間切れだったときの取り直し
     if (stage === "audio") return await stageAudio(form, usage);
     if (stage === "feedback") {
       const ticket = readTicket(form.get("ticket"));
       await usage.start();
-      return await stageFeedback(ticket, fast);
+      return await stageFeedback(ticket);
     }
     if (stage === "sounds")
       return readTicket(form.get("ticket")) && RETIRED_SOUNDS;

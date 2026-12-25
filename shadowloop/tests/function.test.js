@@ -253,7 +253,7 @@ test("存在しない課題は拒否される", async () => {
 
 test("添削の指示：AI には語句の番号だけを選ばせ、発音のカタカナは書かせない", () => {
   const sent = calls.find((c) => c.body?.output_config?.format.schema.properties.scores);
-  assert.equal(sent.model, "claude-opus-5-6");
+  assert.equal(sent.model, "claude-sonnet-5-6");
   const { schema, type } = sent.body.output_config.format;
   assert.equal(type, "json_schema");
   assert.equal(sent.body.output_config.effort, "low");
@@ -285,7 +285,7 @@ test("招待コードか同意がない提出は、AI に何も送らずに断�
   assert.equal(calls.length, before);
 });
 
-test("1日2回を超えた提出と、録音のない採点の依頼は、AI に何も送らずに断る", async () => {
+test("招待した人の1日1回を超えた提出と、録音のない採点の依頼は、AI に何も送らずに断る", async () => {
   const audio = new Blob([new Uint8Array(5000)], { type: "audio/wav" });
   const slot = slots.pop();
   const inviteCode = codeOf(slot);
@@ -298,8 +298,7 @@ test("1日2回を超えた提出と、録音のない採点の依頼は、AI に
     return body.ticket;
   };
   const ticket = await submit();
-  await submit();
-  assert.equal(await remainingToday({ id: `invite-${slot}`, dailyLimit: 2 }), 0);
+  assert.equal(await remainingToday({ id: `invite-${slot}`, dailyLimit: 1 }), 0);
   const before = calls.length;
   assert.equal(await submit(), "daily_limit");
   // 使い終わったチケットを、別の提出として送り直しても採点しない
@@ -324,12 +323,12 @@ test("採点に失敗した提出も1日5回までで止め、失敗の分も費
   };
   const before = await spent();
   for (let i = 0; i < 5; i += 1) assert.equal(await submit(), "ai_failed");
-  assert.equal(await spent(), before + 5 * 18);
-  assert.equal(await remainingToday({ id: `invite-${slot}`, dailyLimit: 2 }), 2, "回数には入れない");
+  assert.equal(await spent(), before + 5 * 12);
+  assert.equal(await remainingToday({ id: `invite-${slot}`, dailyLimit: 1 }), 1, "回数には入れない");
   const from = calls.length;
   assert.equal(await submit(), "too_many_tries");
   assert.equal(calls.length, from, "6回目は AI に送らない");
-  assert.equal(await spent(), before + 5 * 18);
+  assert.equal(await spent(), before + 5 * 12);
 });
 
 // ---------------------------------------------------------------- Claude への切り替え
@@ -384,7 +383,7 @@ test("Claude のキーがなければ、録音を送る前に止める", async (
   assert.equal(calls.length, before);
 });
 
-test("採点が時間内に終わらなければ ai_slow を返し、fast の取り直しは速いモデルで採点する", async () => {
+test("採点が時間内に終わらなければ ai_slow を返し、取り直しも同じ Sonnet で、費用の余りがあるときだけ動かす", async () => {
   const ticket = await newTicket();
   const slow = await withClaude(
     () => {
@@ -393,8 +392,17 @@ test("採点が時間内に終わらなければ ai_slow を返し、fast の取
     () => post({ stage: "feedback", ticket }),
   );
   assert.equal(slow.body.error.code, "ai_slow");
-  const fast = await post({ stage: "feedback", ticket, fast: "1" });
-  assert.ok(fast.body.assessment);
+  const from = calls.length;
+  const spent = Number((await budgetLine()).match(/: (\d+)\//)[1]);
+  try {
+    process.env.MONTHLY_BUDGET_YEN = String(spent + 6);
+    assert.equal((await post({ stage: "feedback", ticket })).body.error.code, "budget_reached");
+    assert.equal(calls.length, from, "余りがなければ AI に送らない");
+    process.env.MONTHLY_BUDGET_YEN = String(spent + 7);
+    assert.ok((await post({ stage: "feedback", ticket })).body.assessment);
+  } finally {
+    delete process.env.MONTHLY_BUDGET_YEN;
+  }
   assert.equal(calls.at(-1).model, "claude-sonnet-5-6");
 });
 

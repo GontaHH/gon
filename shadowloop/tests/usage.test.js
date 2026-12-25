@@ -7,6 +7,7 @@ import {
   cleanUpUsage,
   hasConsent,
   meter,
+  monthlyBudget,
   recordConsent,
   remainingToday,
   useStore,
@@ -42,7 +43,14 @@ const refused = (code) => (err) => err.code === code || assert.fail(`${err.code}
 const left = (who = member) => remainingToday(who, now);
 const spent = async () => (await store.getWithMetadata("budget/2027-01"))?.data.yen ?? 0;
 
-test("1日2回まで。3回目は AI を動かす前に断り、費用も増えない", async () => {
+test("招待した人は1日1回まで", async () => {
+  const guest = memberFor({ inviteCode: "EFGH-6789" });
+  await grade(createJobId(now), guest);
+  assert.equal(await left(guest), 0);
+  await assert.rejects(run(createJobId(now), "audio", true, guest), (err) => /今日の採点（1回）/.test(err.message));
+});
+
+test("本人は1日2回まで。3回目は AI を動かす前に断り、費用も増えない", async () => {
   assert.equal(await left(), 2);
   await grade();
   assert.equal(await left(), 1);
@@ -127,17 +135,54 @@ test("録音を送っていない提出では採点できない", async () => {
 });
 
 test("アプリ全体の1か月の費用が上限に届いたら、新しい提出を断る。受け付けた分は最後まで採点する", async () => {
-  process.env.MONTHLY_BUDGET_YEN = "36";
+  process.env.MONTHLY_BUDGET_YEN = "24";
   const id = createJobId(now);
   await grade();
-  assert.equal(await spent(), 18);
+  assert.equal(await spent(), 12);
   await run(id, "audio", true, { ...member, id: "invite-02" });
   await assert.rejects(run(createJobId(now), "audio"), refused("budget_reached"));
   assert.equal(await left(), 1, "断られた分は回数に入らない");
+  assert.equal(await spent(), 24, "採点の分も、受け付けたときに押さえる");
   await run(id, "feedback", true, { ...member, id: "invite-02" });
-  assert.equal(await spent(), 36);
+  assert.equal(await spent(), 24);
   now = Date.parse("2027-02-01T00:00:00+09:00");
   await grade();
+});
+
+test("取り直しを含めても、費用の見積もりは上限を超えない", async () => {
+  process.env.MONTHLY_BUDGET_YEN = "30";
+  const id = createJobId(now);
+  await run(id, "audio", false);
+  assert.equal(await spent(), 5, "聞き取りに失敗したら、採点の分は戻す");
+  await run(id, "audio");
+  assert.equal(await spent(), 17);
+  await run(id, "feedback", false);
+  assert.equal(await spent(), 17);
+  await run(id, "feedback", false);
+  assert.equal(await spent(), 24, "採点の取り直しは、その分だけ足す");
+  await assert.rejects(run(id, "feedback"), refused("budget_reached"));
+  await assert.rejects(run(createJobId(now), "audio"), refused("budget_reached"));
+  assert.equal(await spent(), 24);
+  assert.equal(await left(), 2);
+});
+
+test("同時に提出が重なっても、費用の見積もりは上限を超えない", async () => {
+  process.env.MONTHLY_BUDGET_YEN = "40";
+  const results = await Promise.allSettled(
+    Array.from({ length: 8 }, (_, i) =>
+      meter({ id: `invite-1${i}`, dailyLimit: 1 }, createJobId(now), "audio", () => now).start(),
+    ),
+  );
+  assert.equal(results.filter((r) => r.status === "fulfilled").length, 3);
+  results.filter((r) => r.status === "rejected").forEach((r) => refused("budget_reached")(r.reason));
+  assert.equal(await spent(), 36);
+});
+
+test("既定の月2,000円に、10人の1週間（1日1回）と本人の1か月（1日2回）、失敗2割増しが収まる", async () => {
+  const grades = (10 * 7 * 1 + 31 * 2) * 1.2;
+  await grade();
+  assert.ok(grades * (await spent()) <= monthlyBudget(), `${grades * (await spent())}円`);
+  assert.equal(monthlyBudget(), 2000);
 });
 
 test("費用の上限の書き間違いは、上限なしにしない", async () => {
@@ -163,20 +208,21 @@ test("招待コードは、書き方の違いを許し、設定がなければ�
   assert.throws(() => memberFor({ inviteCode: "ABCD-2345" }), refused("not_configured"));
 });
 
-test("招待コードを作る道具の1行は、そのまま INVITE_CODES として使える", () => {
+test("招待コードを作る道具の1行は、そのまま INVITE_CODES として使える。01（本人）は1日2回、ほかは1日1回", () => {
   const line = execFileSync(process.execPath, ["scripts/make-invites.mjs", "11"], { encoding: "utf8" });
   process.env.INVITE_CODES = line;
   const pairs = line.trim().split(", ").map((pair) => pair.split(":"));
   assert.equal(new Set(pairs.map(([, code]) => code)).size, 11);
-  for (const [slot, inviteCode] of pairs) assert.equal(memberFor({ inviteCode }).id, `invite-${slot}`);
+  for (const [slot, inviteCode] of pairs)
+    assert.deepEqual(memberFor({ inviteCode }), { id: `invite-${slot}`, dailyLimit: slot === "01" ? 2 : 1 });
 });
 
 test("今月の費用が上限の8割に届いたら、記録の1行に「要連絡」が付く", async () => {
-  process.env.MONTHLY_BUDGET_YEN = "45";
+  process.env.MONTHLY_BUDGET_YEN = "30";
   await grade();
-  assert.equal(await budgetLine(now), "usage-budget 2027-01: 18/45円");
+  assert.equal(await budgetLine(now), "usage-budget 2027-01: 12/30円");
   await grade();
-  assert.equal(await budgetLine(now), "usage-budget 2027-01: 36/45円 要連絡（8割に到達）");
+  assert.equal(await budgetLine(now), "usage-budget 2027-01: 24/30円 要連絡（8割に到達）");
 });
 
 test("同意は、2つのチェックがそろったときだけ記録する", async () => {
@@ -190,7 +236,7 @@ test("同意は、2つのチェックがそろったときだけ記録する", a
   assert.equal((await ask({ code, adult: true })).consented, false);
   assert.equal((await ask({ code, consent: true, adult: true })).consented, true);
   assert.equal((await ask({ code })).consented, true);
-  assert.equal((await ask({ code: "EFGH-6789" })).consented, false, "ほかの人の同意にはならない");
+  assert.deepEqual(await ask({ code: "EFGH-6789" }), { status: 200, consented: false, remaining: 1, limit: 1 }, "ほかの人の同意にはならない");
   const wrong = await ask({ code: "ZZZZ-9999", consent: true, adult: true });
   assert.deepEqual([wrong.status, wrong.error.code], [401, "invite_invalid"]);
 });
@@ -202,7 +248,7 @@ test("60日たった回数の記録だけを消し、同意と費用の合計は
   await grade();
   assert.equal(await cleanUpUsage(now), 1);
   assert.equal(await hasConsent(member), true);
-  assert.equal(await spent(), 18);
+  assert.equal(await spent(), 12);
   assert.equal(await left(), 1);
 });
 

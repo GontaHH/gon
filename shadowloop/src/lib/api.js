@@ -85,10 +85,7 @@ export async function submitStage(
   const used = {};
   for (;;) {
     try {
-      const form = makeForm();
-      // 採点が時間内に終わらなかったら、次は速いモデルで採点してもらう
-      if (used.slow) form.set("fast", "1");
-      return await call(stage, form);
+      return await call(stage, makeForm());
     } catch (error) {
       const kind = error.retry;
       const count = used[kind] ?? 0;

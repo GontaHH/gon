@@ -3,11 +3,13 @@
 // - 1人1日の回数（日本時間の0時で切り替え）。数えるのは、採点の結果が出た提出だけ。
 //   提出中は枠を1つ押さえておき、失敗したら戻す。同じ提出（jobId）の取り直しは二重に数えない。
 // - アプリ全体の1か月の費用。AI を動かすたびに、失敗した分も含めて多めの見積もりを足す。
+//   録音を受け付けるときに採点の分まで先に押さえるので、受け付けた提出は最後まで採点でき、
+//   取り直しを含めても見積もりの合計は上限を超えない。
 // - お手本音声は招待コードなしで作れるため、アプリ全体で1か月に新しく作る本数。
 // - 記録できないときは採点しない（上限なしで費用が出るのを防ぐ）。
 //
 // 保存するのは、人の番号・提出の id・時刻・同意した時刻だけ。英文・録音・メールアドレスは保存しない。
-// 任意の環境変数: MONTHLY_BUDGET_YEN（既定 5000）
+// 任意の環境変数: MONTHLY_BUDGET_YEN（既定 2000）
 
 import { getStore } from "@netlify/blobs";
 import { ApiError } from "./errors.mjs";
@@ -21,9 +23,11 @@ const RUNS_PER_STAGE = 6;
 /** 最後に動いてからこの時間は「提出中」として枠を押さえる（関数の実行時間の上限は60秒） */
 const ACTIVE_MS = 3 * 60 * 1000;
 const KEEP_DAYS = 60;
-/** 1回動かすごとに足す費用の見積もり（円）。実費の見込みより3〜4割多めにしてある */
-const STAGE_YEN = { audio: 5, feedback: 13 };
-const SUBMISSION_YEN = Object.values(STAGE_YEN).reduce((a, b) => a + b);
+/**
+ * 1回動かすごとに足す費用の見積もり（円）。実費の見込み（聞き取り約3.7円、Sonnet の採点約4.6円）より
+ * 3〜5割多めにしてある
+ */
+const STAGE_YEN = { audio: 5, feedback: 7 };
 /** 1か月に新しく作るお手本音声の本数。課題は100本で、作った音声は保存して使い回す */
 const MONTHLY_VOICES = 120;
 /** 同意の文面を変えたら日付を変える（変える前の同意は無効になり、もう一度たずねる） */
@@ -45,7 +49,7 @@ const budgetKey = (now) => `budget/${dayOf(now).slice(0, 7)}`;
 const consentKey = (member) => `consent/${member.id}`;
 
 export function monthlyBudget() {
-  const yen = Number(env("MONTHLY_BUDGET_YEN") || 5000);
+  const yen = Number(env("MONTHLY_BUDGET_YEN") || 2000);
   return Number.isFinite(yen) && yen >= 0 ? yen : 0; // 書き間違いのときは止める側に倒す
 }
 
@@ -115,21 +119,29 @@ function reserve(record, { member, jobId, stage, now }) {
   const runs = { ...job?.runs, [stage]: (job?.runs[stage] ?? 0) + 1 };
   if (runs[stage] > RUNS_PER_STAGE)
     throw new ApiError(429, "too_many_tries", "この録音の採点を終えられませんでした。もう一度録音してください。");
-  jobs[jobId] = { at: job?.at ?? now, last: now, failed: false, done: job?.done ?? false, runs };
+  jobs[jobId] = {
+    at: job?.at ?? now,
+    last: now,
+    failed: false,
+    done: job?.done ?? false,
+    held: stage === "audio", // このあとの採点1回分の費用を押さえてあるか
+    runs,
+  };
   return { jobs };
 }
 
-/** 費用を足す。新しい提出（audio）は、最後まで採点する分の余りがなければ断る。 */
-const charge = (stage) => (record) => {
-  const yen = record?.yen ?? 0;
-  if (stage === "audio" && yen + SUBMISSION_YEN > monthlyBudget())
+/** 費用を足す。上限を超えるなら断る。 */
+const charge = (yen) => (record) => {
+  const total = (record?.yen ?? 0) + yen;
+  if (total > monthlyBudget())
     throw new ApiError(
       429,
       "budget_reached",
       "アプリ全体の今月の採点が上限に達したため、受け付けを止めています。回数は減っていません。",
     );
-  return { yen: yen + STAGE_YEN[stage], runs: (record?.runs ?? 0) + 1 };
+  return { yen: total, runs: (record?.runs ?? 0) + 1 };
 };
+const refund = (yen) => (record) => ({ ...record, yen: record.yen - yen });
 
 /**
  * 提出の1段階ぶんの記録係。AI を動かす直前に start、終わったら finish を呼ぶ。
@@ -137,10 +149,13 @@ const charge = (stage) => (record) => {
  */
 export function meter(member, jobId, stage, clock = Date.now) {
   let key = null;
+  let budget = null;
   const settle = (ok) =>
     update(openStore(), key, (record) => {
       const job = record.jobs[jobId];
-      const next = ok ? { ...job, done: job.done || stage === "feedback" } : { ...job, failed: true };
+      const next = ok
+        ? { ...job, done: job.done || stage === "feedback" }
+        : { ...job, failed: true, held: false };
       return { jobs: { ...record.jobs, [jobId]: next } };
     });
   return {
@@ -152,10 +167,18 @@ export function meter(member, jobId, stage, clock = Date.now) {
         // 0時をまたいだ提出は、始めた日の回数に入れる
         const yesterday = dayKey(member, now - 24 * 3600 * 1000);
         const target = (await read(store, yesterday))?.jobs[jobId] ? yesterday : dayKey(member, now);
-        await update(store, target, (record) => reserve(record, { member, jobId, stage, now }));
+        let held = false;
+        await update(store, target, (record) => {
+          held = record?.jobs[jobId]?.held ?? false;
+          return reserve(record, { member, jobId, stage, now });
+        });
         key = target;
+        budget = budgetKey(now);
+        // 録音の聞き取りは採点の分も一緒に、採点は押さえた分がなければ（取り直し）その分だけ足す
+        const wanted = stage === "audio" ? STAGE_YEN.audio + STAGE_YEN.feedback : STAGE_YEN.feedback;
+        const yen = wanted - (held ? STAGE_YEN.feedback : 0);
         try {
-          await update(store, budgetKey(now), charge(stage));
+          if (yen) await update(store, budget, charge(yen));
         } catch (err) {
           await settle(false);
           key = null;
@@ -167,6 +190,8 @@ export function meter(member, jobId, stage, clock = Date.now) {
       if (!key) return;
       try {
         await settle(ok);
+        // 聞き取りに失敗したら、採点の分は使わないので戻す
+        if (!ok && stage === "audio") await update(openStore(), budget, refund(STAGE_YEN.feedback));
       } catch (err) {
         // 採点は終わっているので結果は返す。枠は ACTIVE_MS で自然に空く
         console.error(`usage not recorded: ${err.message}`);

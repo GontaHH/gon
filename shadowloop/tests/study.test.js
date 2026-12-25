@@ -11,7 +11,8 @@ import {
   weekKeys,
 } from "../src/lib/studyCalendar.js";
 import { computeStats } from "../src/lib/utils.js";
-import { HOWTO_STEPS, SHOW_DAILY_LIMIT } from "../src/data/howto.js";
+import { memberFor } from "../netlify/lib/access.mjs";
+import { HOWTO_STEPS } from "../src/data/howto.js";
 
 // 端末の時刻での日時を、保存されている形（UTC の文字列）にする
 const at = (year, month, day, hour = 12, minute = 0) => ({
@@ -110,12 +111,14 @@ test("連続日数の一言は、次の提出で何日になるかと合う", ()
   assert.match(streakMessage(days, 0, "2026-12-28"), /1日目/);
 });
 
-test("使い方：上限のしくみがないうちは、1日の上限を書かない", () => {
+test("使い方：配る人の上限（1日1回）と、それに合う進め方を書く", () => {
+  process.env.INVITE_CODES = "02:EFGH-6789";
   assert.equal(HOWTO_STEPS.length, 5);
   assert.equal(new Set(HOWTO_STEPS.map((step) => step.id)).size, 5);
-  if (!SHOW_DAILY_LIMIT)
-    for (const { limitNote, ...shown } of HOWTO_STEPS)
-      assert.doesNotMatch(JSON.stringify(shown), /1日2回|上限/);
+  const { dailyLimit } = memberFor({ inviteCode: "EFGH-6789" });
+  const text = JSON.stringify(HOWTO_STEPS);
+  assert.match(text, new RegExp(`招待された方が採点を受けられるのは、1日${dailyLimit}回まで`));
+  assert.doesNotMatch(text, /1日2回|2回目を同じ日/);
 });
 
 test("使い方：前回との比較や、なくなった画面の用語を書かない", () => {

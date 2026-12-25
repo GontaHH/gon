@@ -7,7 +7,7 @@ import {
   Lightbulb,
 } from "lucide-react";
 import { useState } from "react";
-import { HOWTO_STEPS, SHOW_DAILY_LIMIT } from "../data/howto";
+import { HOWTO_STEPS } from "../data/howto";
 import { Button } from "./ui/button";
 
 /** お手本のすぐ後ろを自分の声が追いかける図。 */
@@ -99,7 +99,7 @@ export function HowToPage({ onStart, startLabel }) {
           </div>
         )}
         {step.note && <p className="howto-note">{step.note}</p>}
-        {SHOW_DAILY_LIMIT && step.limitNote && (
+        {step.limitNote && (
           <p className="howto-note">{step.limitNote}</p>
         )}
       </section>

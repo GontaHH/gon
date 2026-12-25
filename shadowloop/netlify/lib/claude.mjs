@@ -4,7 +4,7 @@
 // （functions/analyze-shadowing.mjs の stage=audio と functions/reference-audio.mjs）。
 //
 // 必要な環境変数: ANTHROPIC_API_KEY
-// 任意: COACH_MODEL / COACH_EFFORT / COACH_FAST_MODEL
+// 任意: COACH_MODEL / COACH_EFFORT（モデルを替えたら、費用の見積もり usage.mjs の STAGE_YEN も直す）
 
 import Anthropic from "@anthropic-ai/sdk";
 
@@ -49,13 +49,10 @@ function classify(err) {
 
 /**
  * JSON スキーマどおりの答えを1つもらう。
- * @param {{system:string, user:string, schema:object, label:string, fast?:boolean}} request
- *   fast: 前回が時間切れだったとき。速いモデルに切り替えて、必ず結果が返るようにする
+ * @param {{system:string, user:string, schema:object, label:string}} request
  */
-export async function askClaude({ system, user, schema, label, fast = false }) {
-  const model = fast
-    ? env("COACH_FAST_MODEL") || "claude-sonnet-5-6"
-    : env("COACH_MODEL") || "claude-opus-5-6";
+export async function askClaude({ system, user, schema, label }) {
+  const model = env("COACH_MODEL") || "claude-sonnet-5-6";
   const effort = env("COACH_EFFORT") || "low";
   // やり直しは画面側がまとめて受け持つ（lib/api.js）。ここで重ねると60秒を超えるため、しない
   const client = new Anthropic({
