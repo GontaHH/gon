@@ -1,7 +1,7 @@
 {
   "name": "Shadow Loop - 英語シャドーイング",
   "short_name": "Shadow Loop",
-  "description": "4回の反復と前回フィードバックで英語をできる音に変えるシャドーイングアプリ",
+  "description": "同じ英文を4回。語句ごとのメモを読みながら、お手本の音に近づける英語シャドーイングアプリ",
   "start_url": "/#home",
   "display": "standalone",
   "background_color": "#F4F2EC",

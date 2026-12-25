@@ -43,17 +43,9 @@ export const SOUND_FEATURE_LABELS = {
   intonation: `イントネーション`,
 };
 
-export const FEEDBACK_STATUS_LABELS = {
-  new: `今回のポイント`,
-  continued: `継続課題`,
-  improved: `改善されていました！`,
-  stable: `安定しています`,
-  resolved: `改善できました`,
-};
-
 export const SOUND_CHECK_STATUS_LABELS = {
   good: `できている`,
-  improve: `改善ポイント`,
+  improve: `次にそろえる`,
   uncertain: `判定できず`,
   not_applicable: `該当なし`,
 };

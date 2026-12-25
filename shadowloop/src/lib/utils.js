@@ -299,17 +299,16 @@ export const buildDemoFeedback = (e, t) => {
       return {
         id: `${e.id}-${t}-good-${n}`,
         type: `GOOD`,
-        status: t > 1 && n === 0 ? `improved` : `new`,
         targetText: i.phrase,
         category: i.category,
         label: i.label,
         comment:
           n === 0
-            ? `${i.label}を捉え、お手本に近い強弱で発話できていらっしゃいました。${t > 1 ? `改善ポイントクリアです。` : ``}`
-            : `${i.label}を意識し、句の中心の語を聞き取りやすく発話できていらっしゃいました。`,
+            ? `${i.label}を捉え、お手本に近い強弱で発話できていました。`
+            : `${i.label}を意識し、句の中心の語を聞き取りやすく発話できていました。`,
         observation:
           n === 0
-            ? `お手本に近い強弱で、意味のまとまりが前回より明瞭になりました。`
+            ? `お手本に近い強弱で、意味のまとまりがはっきり聞こえます。`
             : `句の中心となる語が聞き取りやすく、全体の流れを崩さず発話できています。`,
         action: `今の音の形を保ったまま、前後の句と一息でつなげます。`,
         drill: `${i.phrase} をゆっくり2回 → 通常速度で3回`,
@@ -320,7 +319,6 @@ export const buildDemoFeedback = (e, t) => {
       return {
         id: `${e.id}-${t}-improve-${i}`,
         type: `IMPROVE`,
-        status: i === 0 && t > 1 ? `continued` : `new`,
         targetText: a.phrase,
         category: a.category,
         label: a.label,

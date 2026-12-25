@@ -5,7 +5,7 @@ export function SoundGuide({ guide }) {
   return (
     <dl className="sound-guide">
       <dt>正しい発音</dt>
-      <dd className="sound-guide-kana">［{guide.katakana}］</dd>
+      <dd className="sound-guide-kana">{guide.katakana}</dd>
       <dt>音のしくみ</dt>
       <dd>
         <ul>
@@ -23,23 +23,20 @@ export function SoundGuide({ guide }) {
   );
 }
 
-/** 今回の録音の結果。正しい発音の説明とは分けて、最後に一言だけ出す。 */
-export function resultLine(item) {
-  if (item.type === `GOOD`)
-    return `今回はそのように発音できていらっしゃいました。${item.status === `improved` ? `改善ポイントクリアです。` : ``}`;
-  return item.finding ? `今回の録音：${item.finding}` : ``;
+/** その録音の結果。正しい発音の説明とは分けて、最後に一言だけ出す。過去の回とは比べない。 */
+export function resultLine(item, when = `今回の録音`) {
+  if (item.type === `GOOD`) return `${when}：お手本どおりに聞き取れました。`;
+  return item.finding ? `${when}：${item.finding}` : ``;
 }
 
-/** 添削1件の本文。固定の発音がない語句（用意のない教材）は、観察だけを出す。 */
-export function GuideBody({ item }) {
-  if (!item.guide) return <p className="correction-entry-comment">{item.observation}</p>;
-  const result = resultLine(item);
+/** メモ1件の本文。固定の発音がない語句（用意のない教材）は、観察だけを出す。 */
+export function GuideBody({ item, when }) {
+  if (!item.guide) return <p className="note-observation">{item.observation}</p>;
+  const result = resultLine(item, when);
   return (
     <>
       <SoundGuide guide={item.guide} />
-      {result && (
-        <p className={`sound-guide-result ${item.type === `GOOD` ? `is-good` : `is-development`}`}>{result}</p>
-      )}
+      {result && <p className="sound-guide-result">{result}</p>}
     </>
   );
 }

@@ -1,4 +1,5 @@
-// 添削画面の部品：再現率サマリー、書き込み入りスクリプト、聴き比べボタン。
+// 振り返りの部品：再現率、単語ごとの記録、聴き比べボタン。
+// 英文の全体に印を付けて見せる画面（MarkedScript）では、お手本の声は流さない（README「画面の分け方」）。
 import {
   Fragment,
   useCallback,
@@ -93,7 +94,10 @@ export function useSegmentPlayer() {
   return { play, stop, playingKey };
 }
 
-/** 「お手本」「今回の自分」「前回の自分」を聴き比べるボタン列。 */
+/**
+ * 聴き比べのボタン列。「お手本」は語句だけの端末の読み上げで、課題のお手本音声ではない。
+ * 「前回の自分」は録音を流すだけで、前の回との比較や採点はしない。
+ */
 export function CompareButtons({
   phrase,
   range,
@@ -103,6 +107,7 @@ export function CompareButtons({
   previousRecordingUrl,
   player,
   speech,
+  model = true,
 }) {
   const now =
     range && recordingUrl ? rangeTime(review, range.start, range.end) : null;
@@ -113,10 +118,12 @@ export function CompareButtons({
   const key = range ? `${range.start}-${range.end}` : phrase;
   return (
     <div className="compare-buttons" role="group" aria-label="聴き比べ">
-      <button type="button" onClick={() => speakText(phrase, speech)}>
-        <Volume2 />
-        お手本
-      </button>
+      {model && (
+        <button type="button" onClick={() => speakText(phrase, speech)}>
+          <Volume2 />
+          お手本
+        </button>
+      )}
       <button
         type="button"
         disabled={!now}
@@ -152,16 +159,8 @@ export function CompareButtons({
   );
 }
 
-/** 再現率（言えた語の割合）と内訳、4回分の推移。 */
-export function ReviewSummary({ review, attempts, currentAttemptNo }) {
-  const history = attempts
-    .filter((attempt) => attempt.review)
-    .sort((a, b) => a.attemptNo - b.attemptNo)
-    .slice(-4);
-  const previous = history
-    .filter((attempt) => attempt.attemptNo < currentAttemptNo)
-    .at(-1);
-  const delta = previous ? review.rate - previous.review.rate : null;
+/** この録音の再現率（言えた語の割合）と内訳。ほかの回との比較は出さない。 */
+export function ReviewSummary({ review }) {
   const total = review.words.length || 1;
   const parts = [
     { key: "ok", count: review.counts.ok + review.counts.prosody },
@@ -182,20 +181,6 @@ export function ReviewSummary({ review, attempts, currentAttemptNo }) {
           <h2>再現率</h2>
           <p>
             全{review.words.length}語のうち、お手本どおりに言えた語の割合です。
-            {delta !== null && (
-              <span
-                className={
-                  delta > 0
-                    ? "rate-delta up"
-                    : delta < 0
-                      ? "rate-delta down"
-                      : "rate-delta"
-                }
-              >
-                前回から {delta > 0 ? "+" : ""}
-                {delta}pt
-              </span>
-            )}
           </p>
         </div>
       </div>
@@ -219,24 +204,6 @@ export function ReviewSummary({ review, attempts, currentAttemptNo }) {
           抜け <b>{review.counts.missing}</b>
         </li>
       </ul>
-      {history.length > 1 && (
-        <div className="rate-history" aria-label="再現率の推移">
-          {history.map((attempt) => (
-            <div
-              key={attempt.id}
-              className={
-                attempt.attemptNo === currentAttemptNo ? "is-current" : ""
-              }
-            >
-              <span
-                style={{ height: `${Math.max(6, attempt.review.rate)}%` }}
-              />
-              <small>{attempt.attemptNo}回目</small>
-              <b>{attempt.review.rate}%</b>
-            </div>
-          ))}
-        </div>
-      )}
     </section>
   );
 }
@@ -247,7 +214,7 @@ const FILTERS = [
   { key: "sounds", label: "音声変化" },
 ];
 
-/** トレーナーが書き込んだようなスクリプト。語をタップすると詳細と聴き比べ。 */
+/** 単語ごとの記録。語をタップすると詳細と、自分の録音の聴き比べ。 */
 export function MarkedScript({
   script,
   translation,
@@ -256,7 +223,6 @@ export function MarkedScript({
   previousReview,
   recordingUrl,
   previousRecordingUrl,
-  speech,
 }) {
   const words = useMemo(() => scriptWords(script), [script]);
   const [filter, setFilter] = useState("all");
@@ -337,8 +303,8 @@ export function MarkedScript({
     <section className="marked-script-card">
       <div className="marked-script-head">
         <div>
-          <small>MARKED SCRIPT</small>
-          <h3>添削スクリプト</h3>
+          <small>WORD BY WORD</small>
+          <h3>単語ごとの記録</h3>
         </div>
         <div
           className="segmented-control"
@@ -428,7 +394,7 @@ export function MarkedScript({
       </p>
       {!selection && (
         <p className="marked-hint">
-          印の付いた語をタップすると、聞こえた音・直し方・聴き比べが表示されます。
+          印の付いた語をタップすると、聞こえた音・正しい発音・自分の録音が確かめられます。
         </p>
       )}
       {selection && (
@@ -490,7 +456,7 @@ export function MarkedScript({
             recordingUrl={recordingUrl}
             previousRecordingUrl={previousRecordingUrl}
             player={player}
-            speech={speech}
+            model={false}
           />
         </article>
       )}
@@ -505,7 +471,7 @@ export function MarkedScript({
   );
 }
 
-/** 語句 1 つ分の聴き比べ（Development Point のカード用）。 */
+/** 語句 1 つ分の聴き比べ（語句のメモ用）。 */
 export function PhraseCompare({ script, phrase, ...rest }) {
   const player = useSegmentPlayer();
   const range = useMemo(

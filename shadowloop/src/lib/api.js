@@ -6,7 +6,7 @@
 
 const STAGE_LABELS = {
   audio: "音声の聞き取り",
-  feedback: "採点・添削",
+  feedback: "採点",
   sounds: "音声変化の評価",
 };
 
@@ -193,14 +193,14 @@ export async function runAnalysisPipeline(cache, call, onProgress, restarted = f
       call("feedback", cache.ticket).then((result) => {
         if (!result.assessment)
           throw new Error(
-            "採点・添削の結果を取得できませんでした。もう一度提出してください。",
+            "採点の結果を取得できませんでした。もう一度提出してください。",
           );
         cache.assessment = result.assessment;
         onProgress(
           75,
           cache.sounds
-            ? "添削結果をまとめています"
-            : "添削が完了。音声変化の評価を待っています",
+            ? "振り返りのメモをまとめています"
+            : "採点が完了。音声変化の評価を待っています",
         );
       }),
     );
@@ -216,8 +216,8 @@ export async function runAnalysisPipeline(cache, call, onProgress, restarted = f
         onProgress(
           75,
           cache.assessment
-            ? "添削結果をまとめています"
-            : "音声変化の評価が完了。添削を待っています",
+            ? "振り返りのメモをまとめています"
+            : "音声変化の評価が完了。採点を待っています",
         );
       }),
     );

@@ -1,4 +1,4 @@
-// 添削スクリプト（単語ごとの書き込み）を組み立てる。
+// 単語ごとの記録を組み立てる。
 import { alignTranscript, findPhraseRange, scriptWords } from "./align.js";
 
 export const WORD_STATUS_LABELS = {
@@ -92,7 +92,7 @@ export function buildReview(script, analysis) {
   return { words, rate, counts, soundMarks };
 }
 
-/** マイクなしプレビュー用の添削スクリプト（いくつかの語を崩した架空の結果）。 */
+/** マイクなしプレビュー用の記録（いくつかの語を崩した架空の結果）。 */
 export function buildDemoReview(theme, attemptNo) {
   const display = scriptWords(theme.script);
   const missEvery = Math.max(5, 11 - attemptNo * 2);

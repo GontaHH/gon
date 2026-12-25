@@ -95,7 +95,6 @@ before(() => {
               { targetText: "same destination", issue: "stress", note: "n" },
               { targetText: "not in script", issue: "unclear", note: "x" },
             ],
-            previousResults: [],
           }
         : {
             soundMarks: [
@@ -128,7 +127,6 @@ test("3段階の解析が通り、結果が整えられる", async () => {
     audio,
     themeId: theme.id,
     duration: "20",
-    attemptNo: "1",
   });
   assert.equal(first.status, 200, JSON.stringify(first.body));
   assert.ok(first.body.ticket && first.body.expiresAt > Date.now());
@@ -174,6 +172,28 @@ test("3段階の解析が通り、結果が整えられる", async () => {
   assert.deepEqual(schema.required, ["soundMarks"], "画面に出さない評価は AI に作らせない");
 });
 
+test("過去の提出の内容を送られても、使わず、比較の結果も返さない", async () => {
+  const audio = new Blob([new Uint8Array(5000)], { type: "audio/wav" });
+  const { ticket } = (
+    await post({
+      stage: "audio",
+      audio,
+      themeId: theme.id,
+      attemptNo: "3",
+      previousPoints: JSON.stringify([
+        { targetText: "we need today", label: "前の指摘", observation: "PAST-NOTE" },
+      ]),
+    })
+  ).body;
+  assert.doesNotMatch(Buffer.from(ticket.split(".")[0], "base64url").toString(), /PAST-NOTE|previous|attemptNo/);
+  const { assessment } = (await post({ stage: "feedback", ticket })).body;
+  const { system, messages, output_config } = calls.at(-1).body;
+  assert.doesNotMatch(JSON.stringify([messages, output_config]), /PAST-NOTE|前回|回目|previous/);
+  assert.match(JSON.stringify(system), /過去の提出との比較.*書かない/);
+  assert.equal("previousResults" in assessment, false);
+  assert.ok(assessment.feedback.every((item) => !("status" in item)));
+});
+
 test("更新の前から開いたままの画面でも、提出を完了できる", async () => {
   const { body } = await post({ stage: "sounds", ticket: await newTicket() });
   // 前の画面は、5種類の判定がそろっていないと提出を失敗にする
@@ -192,7 +212,7 @@ test("更新の前から開いたままの画面でも、提出を完了でき�
 test("同じ提出を取り直しても、AI の呼び出しは増えない", async () => {
   const jobId = createJobId();
   const audio = new Blob([new Uint8Array(5000)], { type: "audio/wav" });
-  const send = () => post({ stage: "audio", audio, themeId: theme.id, attemptNo: "1", jobId });
+  const send = () => post({ stage: "audio", audio, themeId: theme.id, jobId });
   const first = await send();
   const { ticket } = first.body;
   await post({ stage: "feedback", ticket, jobId });
@@ -259,7 +279,7 @@ test("添削の指示：AI には語句の番号だけを選ばせ、発音の�
 
 const newTicket = async () => {
   const audio = new Blob([new Uint8Array(5000)], { type: "audio/wav" });
-  return (await post({ stage: "audio", audio, themeId: theme.id, attemptNo: "1" })).body.ticket;
+  return (await post({ stage: "audio", audio, themeId: theme.id })).body.ticket;
 };
 const withClaude = async (reply, run) => {
   claudeReply = reply;
