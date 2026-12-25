@@ -73,7 +73,7 @@ test("すべての画面が組み立てられ、前の回との比較や前の�
         assert.ok(out.length > 40, view);
         assert.doesNotMatch(
           out,
-          /改善されて|継続課題|前回から|前回より|直りました|平均改善幅|解決した指摘|Good Point|Development Point|お疲れ様|添削/,
+          /改善されて|継続課題|前回から|前回より|直りました|平均改善幅|解決した指摘|Good Point|Development Point|お疲れ様|添削|学習用デモ|端末音声/,
           `${view} ${step}`,
         );
       }
