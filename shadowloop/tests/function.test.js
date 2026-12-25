@@ -1,10 +1,22 @@
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import handler from "../netlify/functions/analyze-shadowing.mjs";
+import { useStore } from "../netlify/lib/jobs.mjs";
 import { THEME_BY_ID } from "../src/data/themes.js";
+import { createJobId } from "../src/lib/api.js";
+import { scriptPhrases } from "../src/lib/pronunciation.js";
+import { memoryStore } from "./memory-store.js";
 
 const theme = THEME_BY_ID["meeting-alignment"];
 const calls = [];
+const phrases = scriptPhrases(theme.script);
+const idOf = (text) => {
+  const phrase = phrases.find((p) => p.targetText === text);
+  assert.ok(phrase, text);
+  return phrase.id;
+};
+const store = memoryStore();
+useStore(() => store);
 
 before(() => {
   process.env.OPENAI_API_KEY = "test-key";
@@ -43,110 +55,45 @@ before(() => {
       });
     }
     const schema = body.response_format.json_schema.name;
-    const item = (type, i) => ({
+    const item = (type, targetText, extra) => ({
       type,
-      targetText: [
-        "share the same destination",
-        "the decision we need today",
-        "move forward together",
-      ][i],
+      phraseId: idOf(targetText),
       category: "linking",
       label: "連結",
       observation: "o",
-      action: "a",
-      drill: "d",
-      pronunciationGuide: {
-        katakana: "カ",
-        heardKatakana: "",
-        features: ["linking"],
-        explanation: "e",
-      },
+      ...extra,
     });
-    if (schema === "shadowing_feedback") {
-      return reply({
-        choices: [
-          {
-            message: {
-              content: JSON.stringify({
-                scores: {
-                  accuracy: 81.4,
-                  fluency: 70,
-                  completeness: 140,
-                  prosody: 66,
-                },
-                coachComment: "講評",
-                nextFocus: {
-                  targetText: "move forward together",
-                  label: "連結",
-                  tip: "t",
-                },
-                feedback: [0, 1, 2]
-                  .map((i) => item("GOOD", i))
-                  .concat([0, 1, 2].map((i) => item("IMPROVE", i)))
-                  .map((f) =>
-                    // 「あなたの発音」と「正しい発音」が同じ形で返ってきた想定
-                    f.type === "IMPROVE" && f.targetText === "the decision we need today"
-                      ? {
-                          ...f,
-                          comment:
-                            "あなたは[ザディシジョンウィニートゥデイ]のように発音しています。そうではなく、正しくは[ザ ディシジョン ウィ ニー トゥデイ]です。need の d が脱落するためです。",
-                          pronunciationGuide: {
-                            ...f.pronunciationGuide,
-                            katakana: "ザ ディシジョン ウィ ニー トゥデイ",
-                            heardKatakana: "ザディシジョンウィニートゥデイ",
-                            explanation: "need の d が脱落するためです。",
-                          },
-                        }
-                      : f,
-                  ),
-                wordMarks: [
-                  {
-                    targetText: "same destination",
-                    issue: "stress",
-                    note: "n",
-                    katakana: " セイムデスティネイション ",
-                  },
-                  { targetText: "not in script", issue: "unclear", note: "x", katakana: "ノット" },
-                  // 読みが欠けた応答でも壊れない
-                  { targetText: "the decision", issue: "unclear", note: "y" },
-                ],
-                previousResults: [],
-              }),
-            },
-          },
-        ],
-      });
-    }
-    return reply({
-      choices: [
-        {
-          message: {
-            content: JSON.stringify({
-              soundChecks: [
-                {
-                  feature: "linking",
-                  status: "good",
-                  targetText: "agree on",
-                  observation: "o",
-                  heardKatakana: "",
-                  katakana: "",
-                  explanation: "",
-                  drill: "",
-                },
-              ],
-              soundMarks: [
-                {
-                  targetText: "agree on",
-                  feature: "linking",
-                  status: "good",
-                  katakana: "アグリーオン",
-                },
-              ],
-            }),
-          },
-        },
-      ],
-    });
+    const content =
+      schema === "shadowing_feedback"
+        ? {
+            scores: { accuracy: 81.4, fluency: 70, completeness: 140, prosody: 66 },
+            coachComment: "講評",
+            nextFocus: { phraseId: idOf("and move forward together"), label: "連結" },
+            feedback: [
+              item("GOOD", "the same destination"),
+              item("GOOD", "we need today"), // IMPROVE と同じ語句 → 改善ポイントを優先
+              { ...item("GOOD", "the same destination"), phraseId: 999 }, // 一覧にない番号
+              item("IMPROVE", "we need today"),
+              item("IMPROVE", "and move forward together"), // 根拠なし
+            ],
+            wordMarks: [
+              { targetText: "same destination", issue: "stress", note: "n" },
+              { targetText: "not in script", issue: "unclear", note: "x" },
+            ],
+            previousResults: [],
+          }
+        : {
+            soundChecks: [
+              { feature: "linking", status: "good", phraseId: idOf("If we agree"), observation: "o" },
+              // 一覧にその音声変化がない語句を選んだ場合
+              { feature: "reduction", status: "good", phraseId: idOf("We may disagree"), observation: "x" },
+            ],
+            soundMarks: [
+              { phraseId: idOf("on the route"), feature: "reduction", status: "good" },
+              { phraseId: idOf("We may disagree"), feature: "flap", status: "good" },
+            ],
+          };
+    return reply({ choices: [{ message: { content: JSON.stringify(content) } }] });
   };
 });
 
@@ -181,33 +128,29 @@ test("3段階の解析が通り、結果が整えられる", async () => {
   const feedback = await post({ stage: "feedback", ticket: first.body.ticket });
   assert.equal(feedback.status, 200, JSON.stringify(feedback.body));
   const a = feedback.body.assessment;
-  // 根拠（抜け・別の音・録音メモの issue）のない改善ポイントは出さない
   assert.deepEqual(
-    a.feedback.map((f) => `${f.type}:${f.targetText}`),
-    [
-      "GOOD:share the same destination",
-      "GOOD:the decision we need today",
-      "GOOD:move forward together",
-      "IMPROVE:the decision we need today",
-    ],
+    a.feedback.map((f) => `${f.type}:${f.targetText}`).slice(0, 1),
+    ["GOOD:the same destination"],
   );
-  // Good Point にも正しい発音と「そのように発音できていた」ことを書く
-  assert.equal(a.feedback[0].comment, "正しい発音は[カ]です。今回はそのように発音できていらっしゃいました。");
-  const improve = a.feedback[3];
-  assert.equal(improve.pronunciationGuide.heardKatakana, "", "同じ音なら「あなたの発音」は消す");
-  assert.equal(
-    improve.comment,
-    "正しくは[ザ ディシジョン ウィ ニー トゥデイ]です。need の d が脱落するためです。",
+  assert.equal(a.feedback.filter((f) => f.type === "GOOD").length, 3, "足りない GOOD は聞き取れた語句で補う");
+  assert.deepEqual(
+    a.feedback.filter((f) => f.type === "IMPROVE").map((f) => f.targetText),
+    ["we need today"],
+    "根拠のない改善ポイントは出さない",
   );
+  assert.equal(new Set(a.feedback.map((f) => f.targetText)).size, a.feedback.length, "同じ語句は1回だけ");
+  assert.ok(a.feedback.at(-1).finding);
+  // 読みと解説は AI の応答に含めない（画面が固定のデータから出す）
+  assert.doesNotMatch(JSON.stringify(a.feedback), /katakana|pronunciationGuide|comment/);
+  assert.equal(a.nextFocus.targetText, "and move forward together");
+  assert.match(a.nextFocus.tip, /いちばん強く言うのは together/);
   assert.deepEqual(a.scores, {
     accuracy: 81,
     fluency: 70,
     completeness: 100,
     prosody: 66,
   });
-  assert.equal(a.wordMarks.length, 2, "英文にない書き込みは除く");
-  assert.equal(a.wordMarks[0].katakana, "セイムデスティネイション");
-  assert.equal(a.wordMarks[1].katakana, "", "読みがなければ空文字");
+  assert.equal(a.wordMarks.length, 1, "英文にない書き込みは除く");
   assert.ok(a.words.length > 10);
 
   const sounds = await post({ stage: "sounds", ticket: first.body.ticket });
@@ -216,7 +159,45 @@ test("3段階の解析が通り、結果が整えられる", async () => {
     sounds.body.soundChecks.map((c) => c.feature),
     ["flap", "linking", "reduction", "elision", "assimilation"],
   );
-  assert.equal(sounds.body.soundMarks.length, 1);
+  const check = Object.fromEntries(sounds.body.soundChecks.map((c) => [c.feature, c]));
+  assert.equal(check.linking.status, "good");
+  assert.match(check.linking.explanation, /we は「イ」の口で終わる母音/);
+  assert.equal(check.reduction.status, "uncertain", "その音声変化のない語句を選んだ判定は使わない");
+  assert.deepEqual(sounds.body.soundMarks, [
+    { targetText: "the", start: 4, end: 4, feature: "reduction", status: "good" },
+  ]);
+});
+
+test("同じ提出を取り直しても、OpenAI の呼び出しは増えない", async () => {
+  const jobId = createJobId();
+  const audio = new Blob([new Uint8Array(5000)], { type: "audio/wav" });
+  const send = () => post({ stage: "audio", audio, themeId: theme.id, attemptNo: "1", jobId });
+  const first = await send();
+  const { ticket } = first.body;
+  await post({ stage: "feedback", ticket, jobId });
+  const before = calls.length;
+  assert.deepEqual((await send()).body, first.body);
+  const [a, b] = await Promise.all([
+    post({ stage: "feedback", ticket, jobId }),
+    post({ stage: "feedback", ticket, jobId }),
+  ]);
+  assert.deepEqual(a.body, b.body);
+  assert.equal(calls.length, before);
+});
+
+test("採点中に画面側の通信が切れても、最後まで処理して結果を残す", async () => {
+  const jobId = createJobId();
+  const audio = new Blob([new Uint8Array(5000)], { type: "audio/wav" });
+  const { ticket } = (await post({ stage: "audio", audio, themeId: theme.id, jobId })).body;
+  const form = new FormData();
+  Object.entries({ stage: "feedback", ticket, jobId }).forEach(([k, v]) => form.set(k, v));
+  const res = await handler(new Request("http://x/api/analyze-shadowing", { method: "POST", body: form }));
+  await res.body.cancel(); // 通信切れ
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const before = calls.length;
+  const again = await post({ stage: "feedback", ticket, jobId });
+  assert.ok(again.body.assessment);
+  assert.equal(calls.length, before, "取り直しでは採点をやり直さない");
 });
 
 test("改ざんしたチケットは拒否される", async () => {
@@ -235,44 +216,17 @@ test("存在しない課題は拒否される", async () => {
   assert.ok(res.body.error, JSON.stringify(res.body));
 });
 
-test("添削のスキーマ：書き込みに読み（katakana）が必須で、件数の上限とモデルは変わらない", () => {
-  const sent = calls.filter(
-    (c) => c.body?.response_format?.json_schema?.name === "shadowing_feedback",
-  );
-  assert.equal(sent.length, 1, "添削の呼び出しは1回");
-  const { model, body } = sent[0];
-  assert.equal(model, "gpt-5-mini");
-  const { schema, strict } = body.response_format.json_schema;
+test("添削の指示：AI には語句の番号だけを選ばせ、発音のカタカナは書かせない", () => {
+  const sent = calls.find((c) => c.body?.response_format?.json_schema?.name === "shadowing_feedback");
+  assert.equal(sent.model, "gpt-4.1-mini");
+  const { schema, strict } = sent.body.response_format.json_schema;
   assert.equal(strict, true);
-  const mark = schema.properties.wordMarks.items;
-  assert.equal(mark.additionalProperties, false);
-  assert.deepEqual(mark.required, ["targetText", "issue", "note", "katakana"]);
-  assert.deepEqual(Object.keys(mark.properties).sort(), [...mark.required].sort());
-  assert.equal(mark.properties.katakana.type, "string");
-  assert.match(mark.properties.katakana.description, /全体/);
-  assert.match(schema.properties.wordMarks.description, /最大12件/);
-  const guide = schema.properties.feedback.items.properties.pronunciationGuide;
-  assert.match(guide.properties.katakana.description, /全体/);
-  assert.match(body.messages[0].content, /全体の読み/);
-});
-
-test("添削の指示：Development は「あなたの発音 → 正しい発音 → 理由」の順で書かせる", () => {
-  const sent = calls.find(
-    (c) => c.body?.response_format?.json_schema?.name === "shadowing_feedback",
-  );
-  const rules = sent.body.messages[0].content;
-  const order = ["あなたは[", "正しくは[", "ためです"].map((key) => rules.indexOf(key));
+  const item = schema.properties.feedback.items;
+  assert.deepEqual(item.required, ["type", "phraseId", "category", "label", "observation"]);
+  assert.deepEqual(Object.keys(item.properties).sort(), [...item.required].sort());
+  assert.doesNotMatch(JSON.stringify(schema), /katakana/i);
+  const [rules, material] = sent.body.messages.map((m) => m.content);
   assert.match(rules, /0〜3 件/, "件数を埋めるために作らない");
-  assert.match(rules, /IMPROVE にしない/, "同じ音なら指摘しない");
-  const good = ["正しい発音は[", "ためです", "今回はそのように発音できていらっしゃいました"].map((key) =>
-    rules.indexOf(key, rules.indexOf("GOOD も正しい発音を示す")),
-  );
-  good.forEach((i) => assert.ok(i >= 0));
-  assert.deepEqual([...good].sort((x, y) => x - y), good, "GOOD も正しい発音 → 理由 → できていた の順");
-  order.forEach((i) => assert.ok(i >= 0));
-  assert.deepEqual([...order].sort((a, b) => a - b), order, "順番どおり");
-  assert.match(rules, /フラップT/);
-  assert.match(rules, /連結/);
-  const comment = sent.body.response_format.json_schema.schema.properties.feedback.items.properties.comment;
-  assert.match(comment.description, /あなたは\[/);
+  assert.match(rules, /カタカナの発音は、どの項目にも書かない/);
+  assert.ok(material.includes("0: We may disagree [ウィ メイ ディサグリー]"));
 });

@@ -57,20 +57,20 @@ export function buildReview(script, analysis) {
           note: mark.note,
           targetText: mark.targetText,
           end: range.end,
-          katakana: typeof mark.katakana === "string" ? mark.katakana.trim() : "",
         });
     }
   });
 
   const soundMarks = (analysis.soundMarks ?? [])
     .map((mark) => {
-      const range = findPhraseRange(script, mark.targetText);
+      const range = Number.isInteger(mark.start)
+        ? { start: mark.start, end: mark.end }
+        : findPhraseRange(script, mark.targetText);
       return range
         ? {
             ...range,
             feature: mark.feature,
             status: mark.status,
-            katakana: mark.katakana,
             targetText: mark.targetText,
           }
         : null;
@@ -127,7 +127,6 @@ export function buildDemoReview(theme, attemptNo) {
       targetText: item.phrase.split(" ").slice(0, 2).join(" "),
       feature: ["linking", "reduction", "elision"][index % 3],
       status: index === 1 ? "improve" : "good",
-      katakana: "",
     })),
   });
 }

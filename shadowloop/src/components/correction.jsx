@@ -2,11 +2,9 @@
 import { Check, Flame, Pause, Play } from "lucide-react";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { findPhraseRange, scriptWords } from "../lib/align";
-import { correctionComment } from "../lib/comment";
 import { phraseContext } from "../lib/utils";
+import { GuideBody } from "./guide";
 import { PhraseCompare } from "./review";
-
-export { correctionComment };
 
 export function KindBadge({ type }) {
   return type === `GOOD` ? (
@@ -65,7 +63,7 @@ function useKanaPlacement(paragraphRef, stackRef, kanaRef, key) {
 
 export function CorrectionItem({ item, script, compareProps }) {
   const context = phraseContext(script, item.targetText);
-  const kana = item.pronunciationGuide?.katakana?.trim();
+  const kana = item.guide?.katakana;
   const paragraphRef = useRef(null);
   const stackRef = useRef(null);
   const kanaRef = useRef(null);
@@ -98,7 +96,7 @@ export function CorrectionItem({ item, script, compareProps }) {
         </span>
         {context.after && (/^[.,!?;:]/.test(context.after) ? context.after : ` ${context.after}`)}
       </p>
-      <p className="correction-entry-comment">{correctionComment(item)}</p>
+      <GuideBody item={item} />
       <PhraseCompare phrase={item.targetText} {...compareProps} />
     </article>
   );
@@ -214,7 +212,8 @@ export function CorrectionScript({ script, translation, showTranslation, feedbac
             ×
           </button>
           <KindBadge type={selected.item.type} />
-          <p className="correction-entry-comment">{correctionComment(selected.item)}</p>
+          <p className="correction-popover-phrase" lang="en-US">{selected.item.targetText}</p>
+          <GuideBody item={selected.item} />
           <PhraseCompare phrase={selected.item.targetText} {...compareProps} />
         </div>
       )}

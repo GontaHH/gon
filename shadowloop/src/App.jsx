@@ -95,6 +95,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./components/ui/dialog";
+import { GuideBody } from "./components/guide";
 import { Input } from "./components/ui/input";
 import { Progress } from "./components/ui/progress";
 import { Slider } from "./components/ui/slider";
@@ -106,7 +107,9 @@ import {
   THEMES,
   THEME_BY_ID,
 } from "./data/themes";
-import { callAnalyzeStage, runAnalysisPipeline } from "./lib/api";
+import { createJobId, runAnalysisPipeline, submitStage } from "./lib/api";
+import { guideFor, withGuide } from "./lib/pronunciation";
+import { keepScreenOn } from "./lib/wakeLock";
 import {
   FEEDBACK_STATUS_LABELS,
   FOCUS_CATEGORY_LABELS,
@@ -226,9 +229,13 @@ export default function ShadowingApp() {
     latestAttempt = getLatestAttempt(store, theme.id),
     themeAttempts = store.progress[theme.id]?.attempts ?? [],
     stats = useMemo(() => computeStats(store), [store]),
+    // 過去の記録も、語句・読み・解説は課題ごとに固定のものに置き換えて見せる
     latestFeedback = useMemo(
-      () => latestAttempt?.feedback ?? [],
-      [latestAttempt],
+      () =>
+        (latestAttempt?.feedback ?? []).map((item) =>
+          withGuide(theme.script, item),
+        ),
+      [latestAttempt, theme.script],
     ),
     attemptCount = store.progress[themeId]?.attempts.length ?? 0,
     showToast = useCallback((e) => {
@@ -752,7 +759,10 @@ export default function ShadowingApp() {
         const feedback = analysis
           ? analysis.feedback.map((item, index) => {
               const before = previousAttempt?.feedback.find((prev) =>
-                isSamePhrase(prev.targetText, item.targetText),
+                isSamePhrase(
+                  withGuide(theme.script, prev).targetText,
+                  item.targetText,
+                ),
               );
               const aiResult = previousResult(item);
               const status =
@@ -852,6 +862,7 @@ export default function ShadowingApp() {
         store.progress,
       ],
     ),
+    // 1回の操作で採点まで終わらせる。途中で通信が切れても、同じ jobId で続きを受け取り直す
     submitRecording = async () => {
       if (submittingRef.current) return;
       if (!isPreview && recordSeconds < 3) {
@@ -907,6 +918,7 @@ export default function ShadowingApp() {
         }, 3200);
         return;
       }
+      const releaseScreen = keepScreenOn();
       try {
         setAssessMessage(`録音をAI解析用に変換しています`);
         let r = await convertToWav16k(recordingBlob),
@@ -936,7 +948,7 @@ export default function ShadowingApp() {
           l.set(
             `previousPoints`,
             JSON.stringify(
-              (getLatestAttempt(store, theme.id)?.feedback ?? [])
+              latestFeedback
                 .filter((item) => item.type === `IMPROVE`)
                 .map(({ targetText, label, observation }) => ({
                   targetText,
@@ -953,12 +965,27 @@ export default function ShadowingApp() {
               themeId: theme.id,
               cache: {},
             }));
+        const cache = analysisCacheRef.current.cache;
+        cache.jobId ??= createJobId();
         let u = await runAnalysisPipeline(
-          analysisCacheRef.current.cache,
-          (e, t) => {
-            let n = e === `audio` ? l : new FormData();
-            return (t && n.set(`ticket`, t), callAnalyzeStage(e, n));
-          },
+          cache,
+          (e, t) =>
+            submitStage(
+              e,
+              () => {
+                let n = new FormData();
+                e === `audio` && l.forEach((value, key) => n.append(key, value));
+                n.set(`jobId`, cache.jobId);
+                t && n.set(`ticket`, t);
+                return n;
+              },
+              {
+                onRetry: () =>
+                  setAssessMessage(
+                    `通信が途切れたため、続きを自動で受け取り直しています`,
+                  ),
+              },
+            ),
           (e, t) => {
             (setAssessProgress(e), setAssessMessage(t));
           },
@@ -967,7 +994,7 @@ export default function ShadowingApp() {
           !u ||
           !u.scores ||
           !Array.isArray(u.feedback) ||
-          u.feedback.length !== 6 ||
+          u.feedback.length === 0 ||
           !Array.isArray(u.soundChecks) ||
           u.soundChecks.length !== 5
         )
@@ -991,6 +1018,8 @@ export default function ShadowingApp() {
                 ? e.message
                 : `AI解析中に問題が発生しました。もう一度お試しください。`,
           ));
+      } finally {
+        releaseScreen();
       }
     },
     toggleBookmark = (e) => {
@@ -1673,7 +1702,7 @@ export default function ShadowingApp() {
                   <div className="previous-feedback-heading">
                     <div>
                       <p className="eyebrow">FROM YOUR LAST TRY</p>
-                      <h2>前回の6つの気づき</h2>
+                      <h2>前回の気づき</h2>
                     </div>
                     <Badge className="attempt-badge">
                       {themeAttempts.length}回目の結果
@@ -1685,9 +1714,15 @@ export default function ShadowingApp() {
                       <div>
                         <small>今回いちばん意識すること</small>
                         <strong lang="en-US">
-                          {latestAttempt.nextFocus.targetText}
+                          {withGuide(theme.script, latestAttempt.nextFocus)
+                            .targetText}
                         </strong>
-                        <p>{latestAttempt.nextFocus.tip}</p>
+                        <p>
+                          {guideFor(
+                            theme.script,
+                            latestAttempt.nextFocus.targetText,
+                          )?.focus ?? latestAttempt.nextFocus.tip}
+                        </p>
                       </div>
                     </div>
                   )}
@@ -1700,7 +1735,7 @@ export default function ShadowingApp() {
                     <div>
                       <strong>
                         <CircleCheck />
-                        {` Good 3`}
+                        {` Good ${latestFeedback.filter((e) => e.type === `GOOD`).slice(0, 3).length}`}
                       </strong>
                       {latestFeedback
                         .filter((e) => e.type === `GOOD`)
@@ -1852,32 +1887,7 @@ export default function ShadowingApp() {
                         <strong>{t.targetText}</strong>
                       </div>
                     </div>
-                    <p>{t.observation}</p>
-                    {t.pronunciationGuide?.katakana && (
-                      <div className="pronunciation-guide compact">
-                        <div className="pronunciation-guide-head">
-                          <Volume2 />
-                          <span>
-                            <small>
-                              {t.type === `GOOD`
-                                ? `正しい発音（前回このように言えました）`
-                                : `カタカナ発音の目安`}
-                            </small>
-                            <strong>{t.pronunciationGuide.katakana}</strong>
-                          </span>
-                        </div>
-                        <div className="sound-feature-tags">
-                          {(t.pronunciationGuide.features ?? []).map((e) => (
-                            <span key={e}>{SOUND_FEATURE_LABELS[e]}</span>
-                          ))}
-                        </div>
-                        <p>{t.pronunciationGuide.explanation}</p>
-                      </div>
-                    )}
-                    <div className="tip-box">
-                      <Sparkles />
-                      <span>{t.action}</span>
-                    </div>
+                    <GuideBody item={t} />
                     <Button
                       variant="outline"
                       onClick={() => {
@@ -2148,7 +2158,7 @@ export default function ShadowingApp() {
               </div>
               <p className="privacy-copy">
                 <LockKeyhole />
-                {` 提出すると録音をOpenAIのAI解析へ送信します。録音は聴き比べ用にこの端末内だけに保存します。`}
+                {` 提出すると録音をOpenAIのAI解析へ送信します。録音は聴き比べ用にこの端末内だけに保存します。通信が切れても受け取り直せるように、採点結果の文字だけを約1日サーバーに残します。`}
               </p>
             </section>
           )}
@@ -2248,7 +2258,7 @@ export default function ShadowingApp() {
           <small>
             {isPreview
               ? `評価プレビューは学習履歴に保存されません。`
-              : `録音はAI解析に送信され、結果だけをこの端末の学習履歴に保存します。`}
+              : `画面を閉じたり通信が切れたりしても、採点は続きから自動で受け取り直します。`}
           </small>
         </main>
       </div>
@@ -2273,10 +2283,13 @@ export default function ShadowingApp() {
       const previous = allAttempts.find(
         (item) => item.attemptNo === attempt.attemptNo - 1,
       );
-      const goods = attempt.feedback
+      const feedback = attempt.feedback.map((item) =>
+        withGuide(theme.script, item),
+      );
+      const goods = feedback
         .filter((item) => item.type === `GOOD`)
         .slice(0, 3);
-      const improves = attempt.feedback
+      const improves = feedback
         .filter((item) => item.type === `IMPROVE`)
         .slice(0, 3);
       const improvedCount = goods.filter(
@@ -2401,11 +2414,12 @@ export default function ShadowingApp() {
                       <div>
                         <small>NEXT FOCUS · 次の1回で意識すること</small>
                         <strong lang="en-US">
-                          {attempt.nextFocus.targetText}
+                          {withGuide(theme.script, attempt.nextFocus).targetText}
                         </strong>
                         <p>
                           <b>{attempt.nextFocus.label}</b>{" "}
-                          {attempt.nextFocus.tip}
+                          {guideFor(theme.script, attempt.nextFocus.targetText)
+                            ?.focus ?? attempt.nextFocus.tip}
                         </p>
                       </div>
                     </section>
@@ -2442,7 +2456,7 @@ export default function ShadowingApp() {
                       script={theme.script}
                       translation={theme.translation}
                       review={attempt.review}
-                      feedback={attempt.feedback}
+                      feedback={feedback}
                       previousReview={previous?.review}
                       recordingUrl={ownUrl}
                       previousRecordingUrl={previousUrl}
@@ -2458,40 +2472,57 @@ export default function ShadowingApp() {
                         </div>
                       </div>
                       <div className="sound-audit-list">
-                        {attempt.soundChecks.map((check) => (
-                          <details
-                            key={check.feature}
-                            className={`sound-audit-item status-${check.status}`}
-                          >
-                            <summary>
-                              <strong>
-                                {SOUND_FEATURE_LABELS[check.feature]}
-                              </strong>
-                              <span>{check.targetText || `対象箇所なし`}</span>
-                              <Badge variant="outline">
-                                {SOUND_CHECK_STATUS_LABELS[check.status]}
-                              </Badge>
-                            </summary>
-                            <div>
-                              <p>{check.observation}</p>
-                              {(check.heardKatakana || check.katakana) && (
-                                <p>
-                                  {check.heardKatakana &&
-                                    `[${check.heardKatakana}]のように聞こえました。`}
-                                  {check.katakana &&
-                                    ` [${check.katakana}]を目指しましょう。`}
-                                </p>
-                              )}
-                              {check.explanation && <p>{check.explanation}</p>}
-                              {check.targetText && (
-                                <PhraseCompare
-                                  phrase={check.targetText}
-                                  {...compareProps}
-                                />
-                              )}
-                            </div>
-                          </details>
-                        ))}
+                        {attempt.soundChecks.map((check) => {
+                          const guide = check.targetText
+                            ? guideFor(theme.script, check.targetText)
+                            : null;
+                          const sounds = (guide?.sounds ?? []).filter(
+                            (sound) => sound.feature === check.feature,
+                          );
+                          return (
+                            <details
+                              key={check.feature}
+                              className={`sound-audit-item status-${check.status}`}
+                            >
+                              <summary>
+                                <strong>
+                                  {SOUND_FEATURE_LABELS[check.feature]}
+                                </strong>
+                                <span>
+                                  {guide?.targetText ??
+                                    (check.targetText || `対象箇所なし`)}
+                                </span>
+                                <Badge variant="outline">
+                                  {SOUND_CHECK_STATUS_LABELS[check.status]}
+                                </Badge>
+                              </summary>
+                              <div>
+                                {guide && (
+                                  <p>
+                                    正しい発音は <b>［{guide.katakana}］</b>{" "}
+                                    です。
+                                  </p>
+                                )}
+                                {sounds.length
+                                  ? sounds.map((sound, index) => (
+                                      <p key={index}>{sound.text}</p>
+                                    ))
+                                  : check.explanation && (
+                                      <p>{check.explanation}</p>
+                                    )}
+                                {check.observation && (
+                                  <p>今回の録音：{check.observation}</p>
+                                )}
+                                {check.targetText && (
+                                  <PhraseCompare
+                                    phrase={guide?.targetText ?? check.targetText}
+                                    {...compareProps}
+                                  />
+                                )}
+                              </div>
+                            </details>
+                          );
+                        })}
                       </div>
                     </section>
                   )}

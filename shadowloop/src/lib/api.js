@@ -1,4 +1,8 @@
 // /api/analyze-shadowing を 3 段階（audio → feedback と sounds を並行）で呼び出す。
+//
+// iPhone では、採点中に画面が消える・別のアプリに移る・回線が切り替わると通信が切れる。
+// サーバーは切れたあとも採点を続けて結果を保存するので、同じ jobId で取り直せば続きを受け取れる
+// （採点は二重に走らない）。画面からは自動で取り直し、もう一度提出する操作はいらない。
 
 const STAGE_LABELS = {
   audio: "音声の聞き取り",
@@ -8,6 +12,78 @@ const STAGE_LABELS = {
 
 // サーバー側の上限（60秒）より少し短く待つ
 const STAGE_TIMEOUT_MS = 58000;
+
+/** サーバーのエラーのうち、自動でやり直すもの */
+const RETRY_BY_CODE = {
+  still_running: "running",
+  ai_busy: "busy",
+  ai_failed: "failed",
+  bad_request: "connection",
+};
+/** やり直しの上限と、1回目からの待ち時間（ミリ秒）。通信切れの取り直しは採点をやり直さない。 */
+const RETRY_PLAN = {
+  connection: [500, 1500, 3000, 5000, 8000, 12000],
+  running: [1000, 1000, 1000, 1000],
+  busy: [15000, 30000],
+  failed: [1500],
+};
+
+const retryable = (kind, message) => Object.assign(new Error(message), { retry: kind });
+
+/** 提出1回ぶんの id。先頭は作った時刻（サーバーが古い結果を消す目安に使う）。 */
+export function createJobId(now = Date.now()) {
+  const random =
+    globalThis.crypto?.randomUUID?.() ??
+    Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+  return `${now.toString(36)}-${random}`;
+}
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** 画面が表示されていて、ネットにつながっている状態になるまで待つ。 */
+function whenReachable() {
+  if (typeof document === "undefined") return Promise.resolve();
+  const ready = () => document.visibilityState === "visible" && navigator.onLine !== false;
+  if (ready()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const check = () => {
+      if (!ready()) return;
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("online", check);
+      window.removeEventListener("pageshow", check);
+      resolve();
+    };
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("online", check);
+    window.addEventListener("pageshow", check);
+  });
+}
+
+/**
+ * 1 段階を、通信が切れたら自動で取り直しながら最後まで進める。
+ * @param {string} stage
+ * @param {() => FormData} makeForm 送る内容（毎回作り直す。同じ jobId を入れること）
+ */
+export async function submitStage(
+  stage,
+  makeForm,
+  { call = callAnalyzeStage, sleep = wait, reachable = whenReachable, onRetry } = {},
+) {
+  const used = {};
+  for (;;) {
+    try {
+      return await call(stage, makeForm());
+    } catch (error) {
+      const kind = error.retry;
+      const count = used[kind] ?? 0;
+      if (!kind || count >= RETRY_PLAN[kind].length) throw error;
+      used[kind] = count + 1;
+      if (kind === "connection") onRetry?.();
+      await reachable();
+      await sleep(RETRY_PLAN[kind][count]);
+    }
+  }
+}
 
 export async function callAnalyzeStage(stage, form) {
   form.set("stage", stage);
@@ -35,21 +111,32 @@ export async function callAnalyzeStage(stage, form) {
         `${label}：${data?.error?.message || fallback}${data?.error?.requestId ? `［問い合わせ番号：${data.error.requestId}］` : ""}`,
       );
       error.code = data?.error?.code;
+      error.retry =
+        RETRY_BY_CODE[error.code] ??
+        ([502, 503, 504].includes(res.status)
+          ? "connection"
+          : res.status === 429
+            ? "busy"
+            : undefined);
       throw error;
     }
+    // 途中で切れた応答（JSON の終わりまで届いていない）
     if (!data)
-      throw new Error(
-        `${label}：応答の形式を確認できませんでした。同じ録音を再提出してください。`,
+      throw retryable(
+        "connection",
+        `${label}：応答が途中で途切れました。接続を確認し、同じ録音を再提出してください。`,
       );
     return data;
   } catch (error) {
     if (controller.signal.aborted) {
-      throw new Error(
+      throw retryable(
+        "connection",
         `${label}：待機時間を超えました。同じ録音を再提出すると未完了の処理を再開します。`,
       );
     }
     if (error instanceof TypeError) {
-      throw new Error(
+      throw retryable(
+        "connection",
         `${label}：通信に失敗しました。接続を確認し、同じ録音を再提出してください。`,
       );
     }
@@ -59,18 +146,22 @@ export async function callAnalyzeStage(stage, form) {
   }
 }
 
+/** 途中結果を捨てて、新しい jobId で最初から始められるようにする。 */
+function startOver(cache) {
+  delete cache.ticket;
+  delete cache.expiresAt;
+  delete cache.assessment;
+  delete cache.sounds;
+  cache.jobId = createJobId();
+}
+
 /**
  * 3 段階の解析を進める。cache には途中結果が残るので、失敗後に同じ録音を再提出すると続きから再開できる。
  * @param {object} cache 同じ録音のあいだ使い回すオブジェクト
  * @param {(stage:string, ticket?:string) => Promise<any>} call
  * @param {(percent:number, message:string) => void} onProgress
  */
-export async function runAnalysisPipeline(cache, call, onProgress) {
-  if (!cache.expiresAt || Date.now() >= cache.expiresAt) {
-    delete cache.ticket;
-    delete cache.assessment;
-    delete cache.sounds;
-  }
+export async function runAnalysisPipeline(cache, call, onProgress, restarted = false) {
   if (!cache.ticket) {
     onProgress(15, "1/2 録音を聴き取り、単語ごとに文字起こししています");
     const result = await call("audio");
@@ -134,10 +225,9 @@ export async function runAnalysisPipeline(cache, call, onProgress) {
   );
   if (failed) {
     if (["invalid_ticket", "expired_ticket"].includes(failed.reason?.code)) {
-      delete cache.ticket;
-      delete cache.expiresAt;
-      delete cache.assessment;
-      delete cache.sounds;
+      // 途中結果の有効期限（15分）が切れるほど長く中断したときは、1度だけ最初からやり直す
+      startOver(cache);
+      if (!restarted) return runAnalysisPipeline(cache, call, onProgress, true);
     }
     throw failed.reason;
   }

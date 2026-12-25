@@ -17,6 +17,8 @@ import {
   X,
 } from "lucide-react";
 import { findPhraseRange, scriptWords } from "../lib/align";
+import { scriptPhrases } from "../lib/pronunciation";
+import { SoundGuide, resultLine } from "./guide";
 import { SOUND_CHECK_STATUS_LABELS, SOUND_FEATURE_LABELS } from "../lib/labels";
 import {
   SOUND_MARK_SHORT,
@@ -309,23 +311,22 @@ export function MarkedScript({
       wordText: words[selected],
       mark,
       related: related.map((entry) => entry.item),
+      guide:
+        scriptPhrases(script).find((p) => p.start <= selected && selected <= p.end) ??
+        null,
       notes,
     };
-  }, [selected, markAt, feedbackRanges, review.words, words]);
+  }, [selected, markAt, feedbackRanges, review.words, words, script]);
 
-  // 書き込み（wordMarks）の読み。語句の最後の語の後ろに出す
+  // 書き込みのある語句の、固定の読み。語句の最後の語の後ろに出す
   const kanaAfter = useMemo(() => {
     const map = new Map();
-    review.words.forEach((word, index) =>
-      (word.notes ?? []).forEach((note) => {
-        const kana = note.katakana?.trim();
-        if (!kana) return;
-        const end = Number.isInteger(note.end)
-          ? note.end
-          : (findPhraseRange(script, note.targetText)?.end ?? index);
-        map.set(end, [...(map.get(end) ?? []), kana]);
-      }),
-    );
+    scriptPhrases(script).forEach((phrase) => {
+      const marked = review.words
+        .slice(phrase.start, phrase.end + 1)
+        .some((word) => word.notes?.length);
+      if (marked) map.set(phrase.end, phrase.katakana);
+    });
     return map;
   }, [review.words, script]);
 
@@ -414,12 +415,11 @@ export function MarkedScript({
                     ‿
                   </span>
                 )}
-                {showWords &&
-                  kanaAfter.get(index)?.map((kana, k) => (
-                    <span key={k} className="mw-kana" lang="ja">
-                      {kana}
-                    </span>
-                  ))}
+                {showWords && kanaAfter.has(index) && (
+                  <span className="mw-kana" lang="ja">
+                    {kanaAfter.get(index)}
+                  </span>
+                )}
               </span>
               {linkNext ? "" : " "}
             </Fragment>
@@ -460,23 +460,16 @@ export function MarkedScript({
                 ：
                 {SOUND_CHECK_STATUS_LABELS[selection.mark.status] ??
                   selection.mark.status}
-                {selection.mark.katakana && (
-                  <>　目安「{selection.mark.katakana}」</>
-                )}
               </li>
             )}
             {selection.notes.map((note, index) => (
               <li key={index} className="fact-note">
                 <strong>{WORD_ISSUE_LABELS[note.issue] ?? "書き込み"}</strong>：
                 {note.note}
-                {note.katakana?.trim() && (
-                  <span className="phrase-kana" lang="ja">
-                    {note.katakana.trim()}
-                  </span>
-                )}
               </li>
             ))}
           </ul>
+          {selection.guide && <SoundGuide guide={selection.guide} />}
           {selection.related.map((item) => (
             <div
               key={item.id}
@@ -485,7 +478,7 @@ export function MarkedScript({
               {item.type === "GOOD" ? <CircleCheck /> : <Target />}
               <div>
                 <strong>{item.label}</strong>
-                <p>{item.type === "GOOD" ? item.observation : item.action}</p>
+                {resultLine(item) && <p>{resultLine(item)}</p>}
               </div>
             </div>
           ))}

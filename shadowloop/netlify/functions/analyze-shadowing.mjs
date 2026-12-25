@@ -3,8 +3,14 @@
 // 画面からは 3 段階で呼ばれる（1 回あたりの実行時間を短く保つため）。
 //   stage=audio    録音を受け取り、①単語タイムスタンプ付きの文字起こし ②音声を直接聴いた発音メモ を作る。
 //                  結果は署名付きの「チケット」にまとめて返す（サーバーに録音は保存しない）。
-//   stage=feedback チケットから、スコア・Good 3件・Development 3件・単語ごとの書き込み・講評を作る。
-//   stage=sounds   チケットから、5 種類の音声変化（フラップ・連結・弱形・脱落・同化）の評価と書き込みを作る。
+//   stage=feedback チケットから、スコア・Good 3件・Development 0〜3件・単語ごとの書き込み・講評を作る。
+//   stage=sounds   チケットから、5 種類の音声変化（フラップ・連結・弱形・脱落・同化）の評価を作る。
+//
+// 正しい発音のカタカナと、そうなるしくみの解説は AI に書かせない。課題ごとに保存してある
+// 固定のデータ（src/data/pronunciation.js）を使い、AI は「どの語句が言えていたか」だけを判定する。
+//
+// 途中で通信が切れても結果を捨てないように、各段階の結果を jobId ごとに保存する（lib/jobs.mjs）。
+// 同じ jobId・同じ段階の再送には、保存済みの結果を返す（実行中なら終わるのを待つ）。
 //
 // 必要な環境変数: OPENAI_API_KEY
 // 任意: OPENAI_TEXT_MODEL / OPENAI_AUDIO_MODEL / OPENAI_TRANSCRIBE_MODEL / TICKET_SECRET
@@ -21,11 +27,8 @@ import {
   findPhraseRange,
   normalizeToken,
 } from "../../src/lib/align.js";
-import {
-  dropSameSoundLead,
-  goodComment,
-  isSameSound,
-} from "../../src/lib/comment.js";
+import { scriptPhrases, soundRange } from "../../src/lib/pronunciation.js";
+import { cleanUpJobs, runOnce } from "../lib/jobs.mjs";
 
 const TICKET_TTL_MS = 15 * 60 * 1000;
 const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
@@ -154,9 +157,9 @@ async function withModels(models, run) {
   throw lastError;
 }
 
+// gpt-5-mini は 2026-12-11 に提供が終わったため外した（毎回むだに1回失敗していた）
 const textModels = () => [
   env("OPENAI_TEXT_MODEL"),
-  "gpt-5-mini",
   "gpt-4.1-mini",
   "gpt-4o-mini",
 ];
@@ -426,60 +429,36 @@ function evidence(ticket) {
           .join("\n"),
     );
   }
+  const phrases = scriptPhrases(theme.script);
+  lines.push(
+    `【語句の一覧（番号: 英語 [正しい発音] 起きる音声変化）】\n` +
+      phrases
+        .map(
+          (p) =>
+            `${p.id}: ${p.targetText} [${p.katakana}] ${p.sounds.map((s) => `${s.feature}(${s.targetText})`).join(", ")}`,
+        )
+        .join("\n"),
+  );
   lines.push(
     `【今回は ${ticket.attemptNo} 回目の提出（同じ英文を4回繰り返して仕上げる学習）】`,
   );
-  return { theme, alignment, text: lines.join("\n\n") };
+  return { theme, alignment, phrases, text: lines.join("\n\n") };
 }
 
 const COACH_RULES = `あなたはプロの英語シャドーイング・トレーナーです。日本人の社会人学習者の録音を、毎回ていねいに添削します。
+正しい発音のカタカナと、そうなるしくみの解説は、語句ごとに決まったものが画面に表示されます。あなたが書く必要はありません。
+あなたの仕事は、【語句の一覧】のどの語句が言えていて、どの語句がまだかを、根拠をもとに選ぶことです。
 添削の方針:
+- 語句は必ず【語句の一覧】の番号（phraseId）で選ぶ。
 - 根拠のある指摘だけをする。文字起こし・突き合わせ結果・録音メモに表れていない問題をでっち上げない。
-- targetText は必ずお手本の英文に含まれる語句を、大文字小文字以外そのまま書き写す（指摘の中心になる1〜3語に絞る）。
-- 日本語は丁寧で前向きに。抽象的な言葉（「もっと自然に」等）で終わらせず、口・舌・息・強弱・つなぎ方まで具体的に書く。
-- カタカナは「目安」として、英語らしい音の崩れ（連結・脱落など）を反映して書く（例: get it out → ゲリラウ）。
-- pronunciationGuide.katakana と wordMarks の katakana は、targetText の一部ではなく全体の読みを、連結・弱形・フラップを反映したカタカナだけで書く（例: That he → ダリ）。
 - 改善ポイント（IMPROVE）は 0〜3 件。根拠がある語句からだけ選ぶ。根拠とは「録音を直接聴いたメモで issue / missing になっている語句」か「突き合わせで抜けた語・別の音に聞こえた語」のこと。根拠がなければ件数を埋めるために作らない（0件でもよい）。
-- 録音で聞こえた音が正しい発音と同じ（または、ほぼ同じ）なら、それは改善ポイントではない。IMPROVE にしない。
 - 改善ポイントは「次の1回で直せること」を優先して選ぶ。
-- 前回の改善ポイントを今回直せていたら、それを GOOD に選び、comment の最後を「改善ポイントクリアです。」で結ぶ。
-
-comment（学習者に見せる添削文）の書き方:
-- 敬語でやわらかく書く。音の変化の名前（フラップT・連結・弱形・脱落・同化など）と、カタカナの目安を [ ] で示す。
-- [ ] の中はカタカナだけで書く（英語のつづりや発音記号は入れない。母音のない子音だけは小文字の英字で示してよい 例: [ウdステッ]）。
-- 正しい発音（pronunciationGuide.katakana）は画面で該当の英語の直下に [ ] で表示されるので、comment の [正しい発音] と同じ表記にそろえる。
-- IMPROVE は必ず次の3文の順で書く（2〜3文）:
-  1. あなたの発音: 「あなたは[録音で聞こえた音のカタカナ]のように発音しています。」（pronunciationGuide.heardKatakana と同じ表記）
-  2. 正しい発音: 「そうではなく、正しくは[目指す音のカタカナ]です。」（pronunciationGuide.katakana と同じ表記）
-  3. 理由: 「〜ためです。」の形で、なぜその音になるのかを、起きている音声変化の名前としくみで説明する。
-     例: フラップT（t が母音にはさまれ、舌で軽くはじくラ行のような音になる）、連結（子音で終わる語と母音で始まる語がつながる）、脱落（同じ・似た子音が続くと前の音が消える）、弱形（機能語が弱く短くなる）、同化（隣の音に引っぱられて別の音になる）。
-     音声変化ではなく母音・子音の音そのもの、強勢やリズムの問題なら、口・舌・息・強弱で何が違うかを理由として書く。
-- 1 の [聞こえた音] は、録音メモの「聞こえた音」か、文字起こしで聞こえた語から書く。材料がなければ 1 を省き、「正しくは[〜]です。」→ 理由 の順で書く（聞こえた音をでっち上げない。正しい発音を書き写さない）。
-- 3 の理由は「聞こえた音」と「正しい音」の違いそのものを説明する。英文にその条件がない音声変化を挙げない（例: t/d が母音にはさまれていない語句をフラップTと言わない、1語だけの語句を連結と言わない）。
-- IMPROVE の例:
-  「あなたは[ゲットイット]のように発音しています。そうではなく、正しくは[ゲリッ]です。get の t が母音にはさまれてラ行のように軽くはじくフラップTになり、さらに it とつながる連結が起きるためです。」
-  「あなたは[サウンディング]のように発音しています。そうではなく、正しくは[サウンディン]です。語末の g は息を止めるだけでほとんど聞こえなくなる脱落が起きるためです。」
-- GOOD も正しい発音を示す（2回目以降、うまく言えた音を確認してから話せるようにするため）。必ず次の順で2〜3文:
-  1. 正しい発音: 「正しい発音は[目指す音のカタカナ]です。」（pronunciationGuide.katakana と同じ表記）
-  2. 理由: 「〜ためです。」の形で、その音になるしくみ（音声変化の名前としくみ、または口・舌・息・強弱）
-  3. できていたこと: 「今回はそのように発音できていらっしゃいました。」（前回の改善ポイントをクリアしたときは、その後に「改善ポイントクリアです。」）
-  例: 「正しい発音は[ダリ]です。he の h が弱く消え、that の t が母音にはさまれてフラップTになるためです。今回はそのように発音できていらっしゃいました。」
-- pronunciationGuide.explanation には、comment の理由（3）と同じ内容を、しくみが分かるように1〜2文で書く。`;
+- 前回の改善ポイントを今回直せていたら、その語句を GOOD に選ぶ。
+- 日本語は丁寧で前向きに書く。
+- カタカナの発音は、どの項目にも書かない（正しい発音は画面が表示するため。聞こえた音のカタカナも書かない）。`;
 
 // ---------------------------------------------------------------- stage=feedback
 
-const FEATURES = [
-  "flap",
-  "linking",
-  "reduction",
-  "elision",
-  "assimilation",
-  "stress",
-  "vowel",
-  "consonant",
-  "rhythm",
-  "intonation",
-];
 const CATEGORIES = [
   "stress",
   "linking",
@@ -489,66 +468,27 @@ const CATEGORIES = [
   "completeness",
 ];
 
+const phraseId = {
+  type: "integer",
+  description: "【語句の一覧】の番号",
+};
+
 const feedbackItem = {
   type: "object",
   additionalProperties: false,
-  required: [
-    "type",
-    "targetText",
-    "category",
-    "label",
-    "comment",
-    "observation",
-    "action",
-    "drill",
-    "pronunciationGuide",
-  ],
+  required: ["type", "phraseId", "category", "label", "observation"],
   properties: {
     type: { type: "string", enum: ["GOOD", "IMPROVE"] },
-    targetText: { type: "string" },
+    phraseId,
     category: { type: "string", enum: CATEGORIES },
     label: {
       type: "string",
       description: "12字以内の見出し（例: 句内の連結）",
     },
-    comment: {
-      type: "string",
-      description:
-        "学習者に見せる添削文（日本語・敬語・カタカナ目安を [ ] で示す）。IMPROVE は「あなたは[聞こえた音]のように発音しています。→ そうではなく、正しくは[目指す音]です。→ 〜ためです（フラップT・連結・脱落・弱形・同化などの理由）」の順。GOOD は「正しい発音は[目指す音]です。→ 〜ためです。→ 今回はそのように発音できていらっしゃいました。」の順",
-    },
     observation: {
       type: "string",
-      description: "録音で何が起きていたか（日本語・2文以内）",
-    },
-    action: {
-      type: "string",
-      description: "次にどう発音するか（日本語・具体的に）",
-    },
-    drill: {
-      type: "string",
       description:
-        "5〜10秒でできる練習（例: sharing risk をゆっくり2回 → 通常速度で3回）",
-    },
-    pronunciationGuide: {
-      type: "object",
-      additionalProperties: false,
-      required: ["katakana", "heardKatakana", "features", "explanation"],
-      properties: {
-        katakana: {
-          type: "string",
-          description:
-            "targetText 全体の読み。目指す音を、連結・弱形・フラップを反映したカタカナで（例: That he → ダリ）",
-        },
-        heardKatakana: {
-          type: "string",
-          description: "録音で聞こえた学習者の発音のカタカナ（comment の「あなたは[〜]」と同じ）。録音メモの「聞こえた音」か文字起こしをもとに書き、材料がなければ空文字。正しい発音（katakana）を書き写さない",
-        },
-        features: { type: "array", items: { type: "string", enum: FEATURES } },
-        explanation: {
-          type: "string",
-          description: "なぜその発音になるのかの理由。起きている音声変化の名前（フラップT・連結・脱落・弱形・同化など）としくみ（日本語・1〜2文）",
-        },
-      },
+        "録音で何が起きていたか（日本語・1文。次回の判定に使う記録で、カタカナの発音は書かない）",
     },
   },
 };
@@ -590,17 +530,10 @@ const FEEDBACK_SCHEMA = {
     nextFocus: {
       type: "object",
       additionalProperties: false,
-      required: ["targetText", "label", "tip"],
+      required: ["phraseId", "label"],
       properties: {
-        targetText: {
-          type: "string",
-          description: "次回いちばん意識してほしい語句（英文からそのまま）",
-        },
+        phraseId: { ...phraseId, description: "次回いちばん意識してほしい語句の番号" },
         label: { type: "string", description: "日本語で12字以内の見出し（例: 句内の連結）" },
-        tip: {
-          type: "string",
-          description: "練習中に思い出す一言（日本語・40字以内）",
-        },
       },
     },
     feedback: {
@@ -616,16 +549,11 @@ const FEEDBACK_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["targetText", "issue", "note", "katakana"],
+        required: ["targetText", "issue", "note"],
         properties: {
           targetText: {
             type: "string",
             description: "英文の語句をそのまま（1〜4語）",
-          },
-          katakana: {
-            type: "string",
-            description:
-              "targetText 全体の読み。連結・弱形・フラップを反映したカタカナだけで（例: That he → ダリ）",
           },
           issue: {
             type: "string",
@@ -633,7 +561,7 @@ const FEEDBACK_SCHEMA = {
           },
           note: {
             type: "string",
-            description: "その語句への短い書き込み（日本語・40字以内）",
+            description: "その語句への短い書き込み（日本語・40字以内。カタカナの発音は書かない）",
           },
         },
       },
@@ -661,8 +589,10 @@ const FEEDBACK_SCHEMA = {
 const clampScore = (n) =>
   Math.max(0, Math.min(100, Math.round(Number(n) || 0)));
 
+const GOOD_COUNT = 3;
+
 async function stageFeedback(ticket) {
-  const { theme, alignment, text } = evidence(ticket);
+  const { theme, alignment, phrases, text } = evidence(ticket);
   const result = await structured({
     system: COACH_RULES,
     user: `${text}\n\n上の材料をもとに、添削結果を JSON で作成してください。completeness は再現率（${alignment.rate}%）から大きく外れないこと。`,
@@ -670,27 +600,48 @@ async function stageFeedback(ticket) {
     schema: FEEDBACK_SCHEMA,
   });
 
-  const goods = result.feedback
-    .filter((f) => f.type === "GOOD")
-    .slice(0, 3)
-    .map((f) => ({
-      ...f,
-      comment: goodComment(f.comment, f.pronunciationGuide?.katakana),
-    }));
-  const improves = result.feedback
-    .filter((f) => f.type === "IMPROVE")
-    .map((item) => vetImprove(item, theme.script, alignment, ticket.listening))
-    .filter(Boolean)
-    .slice(0, 3);
-  if (goods.length < 3) {
-    throw new ApiError(
-      502,
-      "incomplete_feedback",
-      "添削結果が揃いませんでした。同じ録音を再提出してください。",
+  const phraseOf = (id) => phrases.find((p) => p.id === id);
+  const used = new Set();
+  const pick = (type, limit) => {
+    const items = [];
+    result.feedback.forEach((item) => {
+      const phrase = phraseOf(item.phraseId);
+      if (item.type !== type || !phrase || used.has(phrase.id) || items.length >= limit) return;
+      const evidence = phraseEvidence(theme.script, alignment, ticket.listening, phrase);
+      if (type === "IMPROVE" && !evidence.problem) return;
+      used.add(phrase.id);
+      items.push({
+        type,
+        targetText: phrase.targetText,
+        category: item.category,
+        label: item.label,
+        observation: item.observation,
+        ...(type === "IMPROVE" ? { finding: evidence.finding } : {}),
+      });
+    });
+    return items;
+  };
+  // 同じ語句が両方に入っていたら、根拠を点検した改善ポイントを優先する
+  const improves = pick("IMPROVE", 3);
+  const goods = pick("GOOD", GOOD_COUNT);
+  // AI の選んだ GOOD が足りないときは、問題なく聞き取れた語句で補う（提出をやり直させない）
+  phrases
+    .filter((p) => !used.has(p.id) && !phraseEvidence(theme.script, alignment, ticket.listening, p).problem)
+    .sort((a, b) => b.sounds.length - a.sounds.length || a.id - b.id)
+    .slice(0, GOOD_COUNT - goods.length)
+    .forEach((phrase) =>
+      goods.push({
+        type: "GOOD",
+        targetText: phrase.targetText,
+        category: phrase.features[0] === "reduction" ? "reduction" : phrase.features[0] === "rhythm" ? "rhythm" : "linking",
+        label: "聞き取れた語句",
+        observation: "お手本どおりに聞き取れました。",
+      }),
     );
-  }
+
   const inScript = (phrase) =>
     theme.script.toLowerCase().includes(String(phrase).toLowerCase().trim());
+  const next = phraseOf(result.nextFocus?.phraseId) ?? phrases.find((p) => p.targetText === improves[0]?.targetText);
   return {
     assessment: {
       scores: {
@@ -703,14 +654,12 @@ async function stageFeedback(ticket) {
       transcript: ticket.transcript,
       words: ticket.words,
       coachComment: result.coachComment,
-      nextFocus: result.nextFocus,
+      nextFocus: next
+        ? { targetText: next.targetText, label: result.nextFocus?.label ?? "", tip: next.focus }
+        : null,
       wordMarks: result.wordMarks
         .filter((m) => inScript(m.targetText))
-        .slice(0, 12)
-        .map((m) => ({
-          ...m,
-          katakana: typeof m.katakana === "string" ? m.katakana.trim() : "",
-        })),
+        .slice(0, 12),
       previousResults: result.previousResults,
     },
   };
@@ -734,56 +683,28 @@ function overlaps(script, a, b) {
 }
 
 /**
- * 語句に「発音の問題があった」という根拠と、「聞こえた音」の材料があるか。
+ * 語句に「発音の問題があった」という根拠があるか。
  * 根拠: 突き合わせで抜け・別の音、または録音を直接聴いたメモで issue / missing。
+ * finding は学習者に見せる一言（どの語が課題だったかだけ。聞こえた音は書かない）。
  */
-export function phraseEvidence(script, alignment, listening, targetText) {
-  const range = findPhraseRange(script, targetText);
-  const words = range ? alignment.words.slice(range.start, range.end + 1) : [];
-  const flagged = words.filter((w) => w.status !== "ok");
-  const notes = (listening?.phrases ?? []).filter((p) =>
-    overlaps(script, targetText, p.phrase),
+export function phraseEvidence(script, alignment, listening, phrase) {
+  const words = alignment.words.slice(phrase.start, phrase.end + 1);
+  const named = (status) =>
+    words.filter((w) => w.status === status).map((w) => w.text.replace(/[.,?!;:]+$/, ""));
+  const missing = named("missing");
+  const unclear = named("unclear");
+  const issues = (listening?.phrases ?? []).filter(
+    (p) => p.status !== "good" && overlaps(script, phrase.targetText, p.phrase),
   );
-  const issues = notes.filter((p) => p.status !== "good");
+  const finding = [
+    missing.length && `${missing.join("・")} が聞き取れませんでした。`,
+    unclear.length && `${unclear.join("・")} が別の語に聞こえました。`,
+  ]
+    .filter(Boolean)
+    .join("");
   return {
-    problem: flagged.length > 0 || issues.length > 0,
-    heardSource:
-      notes.some((p) => p.heard) || words.some((w) => w.status === "unclear"),
-  };
-}
-
-const FLAP = /フラップ/;
-const LINKING = /連結/;
-
-/** 理由に挙げた音声変化が、その語句で起こりうるか（起こりえないなら根拠のない説明）。 */
-export function reasonFits(targetText, text) {
-  const words = tokensOf(targetText);
-  // フラップT: t / d の前後に母音（つづり上）があること
-  if (FLAP.test(text) && !/[aeiouy][rl]?['\s]*[td]+['\s]*(?:h?[aeiouy]|le?\b)/i.test(String(targetText)))
-    return false;
-  // 連結: 2語以上であること
-  if (LINKING.test(text) && words.length < 2) return false;
-  return true;
-}
-
-/**
- * IMPROVE を点検する。根拠のない指摘・根拠のない理由は外し（null）、
- * 「あなたの発音」が正しい発音と同じ・材料がないときは、その比較を消す。
- */
-export function vetImprove(item, script, alignment, listening) {
-  const guide = item.pronunciationGuide ?? {};
-  const evidence = phraseEvidence(script, alignment, listening, item.targetText);
-  if (!evidence.problem) return null;
-  const reason = `${guide.explanation ?? ""} ${item.comment ?? ""}`;
-  if (!reasonFits(item.targetText, reason)) return null;
-  const same = isSameSound(guide.heardKatakana, guide.katakana);
-  if (!same && evidence.heardSource) return item;
-  const comment = String(item.comment ?? "");
-  const lead = comment.match(/あなたは\s*\[[^\]]*\]\s*のように発音しています。\s*そうではなく、?\s*/);
-  return {
-    ...item,
-    comment: same ? dropSameSoundLead(comment) : lead ? comment.replace(lead[0], "") : comment,
-    pronunciationGuide: { ...guide, heardKatakana: "" },
+    problem: missing.length > 0 || unclear.length > 0 || issues.length > 0,
+    finding: finding || "音のつながりか強弱が、お手本と少し違いました。",
   };
 }
 
@@ -809,59 +730,36 @@ const SOUNDS_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: [
-          "feature",
-          "status",
-          "targetText",
-          "observation",
-          "heardKatakana",
-          "katakana",
-          "explanation",
-          "drill",
-        ],
+        required: ["feature", "status", "phraseId", "observation"],
         properties: {
           feature: { type: "string", enum: SOUND_FEATURES },
           status: {
             type: "string",
             enum: ["good", "improve", "uncertain", "not_applicable"],
           },
-          targetText: {
-            type: "string",
-            description: "代表的な箇所（英文からそのまま。該当なしは空文字）",
+          phraseId: {
+            ...phraseId,
+            description: "代表的な語句の番号（その音声変化が一覧に書かれている語句から選ぶ。なければ -1）",
           },
           observation: {
             type: "string",
-            description: "録音でどうだったか（日本語）",
+            description: "録音でどうだったか（日本語・1文。カタカナの発音は書かない）",
           },
-          heardKatakana: { type: "string" },
-          katakana: { type: "string", description: "目指す音のカタカナ目安" },
-          explanation: {
-            type: "string",
-            description: "この音声変化のしくみ（日本語・2文以内）",
-          },
-          drill: { type: "string" },
         },
       },
     },
     soundMarks: {
       type: "array",
       description:
-        "英文全体から、音声変化が起きる箇所を最大16件。できていたか(good)・できていなかったか(improve)も付ける。",
+        "一覧に書かれている音声変化のうち、できていたか(good)・できていなかったか(improve)を判定できた箇所を最大16件。",
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["targetText", "feature", "status", "katakana"],
+        required: ["phraseId", "feature", "status"],
         properties: {
-          targetText: {
-            type: "string",
-            description: "変化が起きる2〜3語（英文からそのまま）",
-          },
+          phraseId,
           feature: { type: "string", enum: SOUND_FEATURES },
           status: { type: "string", enum: ["good", "improve", "uncertain"] },
-          katakana: {
-            type: "string",
-            description: "その箇所の音のカタカナ目安（短く）",
-          },
         },
       },
     },
@@ -869,50 +767,60 @@ const SOUNDS_SCHEMA = {
 };
 
 async function stageSounds(ticket) {
-  const { theme, text } = evidence(ticket);
+  const { theme, phrases, text } = evidence(ticket);
   const result = await structured({
     system: `${COACH_RULES}\n今回は音声変化（connected speech）の評価だけを担当します。
-- flap: t/d が母音に挟まれてラ行のように弾ける（get it → ゲリッ）
-- linking: 子音で終わる語と母音で始まる語がつながる（take it → テイキッ）
-- reduction: 機能語が弱く短くなる（and → ン、to → タ）
-- elision: 音が脱落する（next day → ネクスデイ）
-- assimilation: 隣の音に影響されて変わる（would you → ウッヂュ）
-英文に該当箇所がなければ not_applicable、録音から判断できなければ uncertain にしてください。`,
-    user: `${text}\n\n5種類の音声変化を評価し、英文中の音声変化の箇所に書き込みを付けてください。`,
+- flap: t/d が母音に挟まれてラ行のように弾ける
+- linking: 子音で終わる語と母音で始まる語がつながる
+- reduction: 機能語が弱く短くなる
+- elision: 音が脱落する・破裂させない
+- assimilation: 隣の音に影響されて変わる
+どの語句でどの音声変化が起きるかは【語句の一覧】に書いてあります。一覧に該当がなければ not_applicable、録音から判断できなければ uncertain にしてください。`,
+    user: `${text}\n\n5種類の音声変化を評価してください。`,
     schemaName: "shadowing_sounds",
     schema: SOUNDS_SCHEMA,
   });
+  const soundsIn = (id, feature) =>
+    phrases.find((p) => p.id === id)?.sounds.filter((s) => s.feature === feature) ?? [];
   const byFeature = new Map(result.soundChecks.map((c) => [c.feature, c]));
-  const soundChecks = SOUND_FEATURES.map(
-    (feature) =>
-      byFeature.get(feature) ?? {
-        feature,
-        status: "uncertain",
-        targetText: "",
-        observation: "今回の録音からは判断できませんでした。",
-        heardKatakana: "",
-        katakana: "",
-        explanation: "",
-        drill: "",
-      },
-  );
-  const inScript = (phrase) =>
-    theme.script.toLowerCase().includes(String(phrase).toLowerCase().trim());
-  // 英文にない語句が代表例に入っていたら消す
-  soundChecks.forEach((check) => {
-    if (check.targetText && !inScript(check.targetText)) check.targetText = "";
+  const soundChecks = SOUND_FEATURES.map((feature) => {
+    const places = phrases.filter((p) => p.features.includes(feature));
+    if (!places.length)
+      return { feature, status: "not_applicable", targetText: "", observation: "", explanation: "" };
+    const check = byFeature.get(feature);
+    const place = places.find((p) => p.id === check?.phraseId) ?? places[0];
+    const chosen = place.id === check?.phraseId && check.status !== "not_applicable";
+    return {
+      feature,
+      status: chosen ? check.status : "uncertain",
+      targetText: place.targetText,
+      observation: chosen ? check.observation : "判断できませんでした。",
+      // しくみの解説は固定（画面では、保存済みの最新のデータから出す）
+      explanation: soundsIn(place.id, feature)
+        .map((s) => s.text)
+        .join(""),
+    };
   });
   return {
     soundChecks,
     soundMarks: result.soundMarks
-      .filter((m) => inScript(m.targetText))
+      .flatMap((m) =>
+        soundsIn(m.phraseId, m.feature)
+          .slice(0, 1)
+          .map((s) => ({
+            targetText: s.targetText.split(" / ")[0],
+            ...soundRange(theme.script, phrases.find((p) => p.id === m.phraseId), s),
+            feature: m.feature,
+            status: m.status,
+          })),
+      )
       .slice(0, 16),
   };
 }
 
 // ---------------------------------------------------------------- 入口
 
-export default async (req) => {
+export default async (req, context) => {
   const requestId = randomUUID().slice(0, 8);
   if (req.method !== "POST")
     return json(
@@ -947,12 +855,16 @@ export default async (req) => {
   }
   // 応答の最初の1バイトまで30秒を超えると途中の経路で切られるため、
   // 処理中は空白を少しずつ送り続け、最後に JSON を送る（先頭の空白は JSON として問題ない）。
-  return streamJson(runStage(form, requestId));
+  const stage = String(form.get("stage") ?? "");
+  const work = runOnce(form.get("jobId"), stage, () => runStage(stage, form, requestId));
+  // 途中で画面側の通信が切れても、最後まで処理して結果を保存する
+  context?.waitUntil?.(work.catch(() => undefined));
+  if (stage === "audio") context?.waitUntil?.(cleanUpJobs());
+  return streamJson(work);
 };
 
-async function runStage(form, requestId) {
+async function runStage(stage, form, requestId) {
   try {
-    const stage = String(form.get("stage") ?? "");
     if (stage === "audio") return await stageAudio(form);
     if (stage === "feedback")
       return await stageFeedback(readTicket(form.get("ticket")));
@@ -981,17 +893,20 @@ async function runStage(form, requestId) {
 function streamJson(promise) {
   const encoder = new TextEncoder();
   let timer;
+  let closed = false; // 画面側の通信が切れたあとは書き込まない
   const body = new ReadableStream({
     start(controller) {
       controller.enqueue(encoder.encode(" "));
       timer = setInterval(() => controller.enqueue(encoder.encode(" ")), 5000);
       promise.then((payload) => {
         clearInterval(timer);
+        if (closed) return;
         controller.enqueue(encoder.encode(JSON.stringify(payload)));
         controller.close();
       });
     },
     cancel() {
+      closed = true;
       clearInterval(timer);
     },
   });
