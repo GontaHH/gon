@@ -2,6 +2,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { memberFor } from "../netlify/lib/access.mjs";
 import {
+  budgetLine,
   claimVoice,
   cleanUpUsage,
   hasConsent,
@@ -10,6 +11,7 @@ import {
   remainingToday,
   useStore,
 } from "../netlify/lib/usage.mjs";
+import { execFileSync } from "node:child_process";
 import invite from "../netlify/functions/invite.mjs";
 import { createJobId } from "../src/lib/api.js";
 import { memoryStore } from "./memory-store.js";
@@ -159,6 +161,22 @@ test("招待コードは、書き方の違いを許し、設定がなければ�
   assert.throws(() => memberFor({ inviteCode: "ABC" }), refused("not_configured"));
   delete process.env.INVITE_CODES;
   assert.throws(() => memberFor({ inviteCode: "ABCD-2345" }), refused("not_configured"));
+});
+
+test("招待コードを作る道具の1行は、そのまま INVITE_CODES として使える", () => {
+  const line = execFileSync(process.execPath, ["scripts/make-invites.mjs", "11"], { encoding: "utf8" });
+  process.env.INVITE_CODES = line;
+  const pairs = line.trim().split(", ").map((pair) => pair.split(":"));
+  assert.equal(new Set(pairs.map(([, code]) => code)).size, 11);
+  for (const [slot, inviteCode] of pairs) assert.equal(memberFor({ inviteCode }).id, `invite-${slot}`);
+});
+
+test("今月の費用が上限の8割に届いたら、記録の1行に「要連絡」が付く", async () => {
+  process.env.MONTHLY_BUDGET_YEN = "45";
+  await grade();
+  assert.equal(await budgetLine(now), "usage-budget 2027-01: 18/45円");
+  await grade();
+  assert.equal(await budgetLine(now), "usage-budget 2027-01: 36/45円 要連絡（8割に到達）");
 });
 
 test("同意は、2つのチェックがそろったときだけ記録する", async () => {

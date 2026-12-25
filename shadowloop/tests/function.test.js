@@ -2,7 +2,7 @@ import { test, before } from "node:test";
 import assert from "node:assert/strict";
 import handler from "../netlify/functions/analyze-shadowing.mjs";
 import { useStore } from "../netlify/lib/jobs.mjs";
-import { recordConsent, remainingToday, useStore as useUsageStore } from "../netlify/lib/usage.mjs";
+import { budgetLine, recordConsent, remainingToday, useStore as useUsageStore } from "../netlify/lib/usage.mjs";
 import { THEME_BY_ID } from "../src/data/themes.js";
 import { createJobId } from "../src/lib/api.js";
 import { scriptPhrases } from "../src/lib/pronunciation.js";
@@ -306,6 +306,30 @@ test("1日2回を超えた提出と、録音のない採点の依頼は、AI に
   const again = await post({ stage: "feedback", ticket, jobId: createJobId(), inviteCode });
   assert.equal(again.body.error.code, "unknown_job");
   assert.equal(calls.length, before);
+});
+
+test("採点に失敗した提出も1日5回までで止め、失敗の分も費用の上限に数える", async () => {
+  const audio = new Blob([new Uint8Array(5000)], { type: "audio/wav" });
+  const slot = slots.pop();
+  const inviteCode = codeOf(slot);
+  const spent = async () => Number((await budgetLine()).match(/: (\d+)\//)[1]);
+  const submit = async () => {
+    const jobId = createJobId();
+    const { body } = await post({ stage: "audio", audio, themeId: theme.id, jobId, inviteCode });
+    if (body.error) return body.error.code;
+    const graded = await withClaude(apiError(500, "api_error", "x"), () =>
+      post({ stage: "feedback", ticket: body.ticket, jobId, inviteCode }),
+    );
+    return graded.body.error.code;
+  };
+  const before = await spent();
+  for (let i = 0; i < 5; i += 1) assert.equal(await submit(), "ai_failed");
+  assert.equal(await spent(), before + 5 * 18);
+  assert.equal(await remainingToday({ id: `invite-${slot}`, dailyLimit: 2 }), 2, "回数には入れない");
+  const from = calls.length;
+  assert.equal(await submit(), "too_many_tries");
+  assert.equal(calls.length, from, "6回目は AI に送らない");
+  assert.equal(await spent(), before + 5 * 18);
 });
 
 // ---------------------------------------------------------------- Claude への切り替え

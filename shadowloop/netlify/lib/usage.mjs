@@ -175,6 +175,16 @@ export function meter(member, jobId, stage, clock = Date.now) {
   };
 }
 
+/**
+ * 今月の費用の見積もりを1行にする。3時間ごとの掃除のときに記録へ残し、1日1回の確認で読む。
+ * 8割に届いたら「要連絡」と付ける。
+ */
+export async function budgetLine(now = Date.now()) {
+  const yen = (await read(openStore(), budgetKey(now)))?.yen ?? 0;
+  const limit = monthlyBudget();
+  return `usage-budget ${dayOf(now).slice(0, 7)}: ${yen}/${limit}円${yen >= limit * 0.8 ? " 要連絡（8割に到達）" : ""}`;
+}
+
 /** お手本音声を新しく1本作る前に呼ぶ。今月の本数を超えるか、記録できなければ ApiError。 */
 export const claimVoice = (now = Date.now()) =>
   guarded((store) =>
