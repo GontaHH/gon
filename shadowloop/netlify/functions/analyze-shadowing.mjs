@@ -1,4 +1,4 @@
-// シャドーイング録音の AI 添削 API（/api/analyze-shadowing）
+// シャドーイング録音の 採点の API（/api/analyze-shadowing）
 //
 // 画面からは 3 段階で呼ばれる（1 回あたりの実行時間を短く保つため）。
 //   stage=audio    録音を受け取り、①単語タイムスタンプ付きの文字起こし ②音声を直接聴いた発音メモ を作る（OpenAI）。
@@ -185,7 +185,7 @@ async function transcribe(audio) {
       form.set("response_format", "verbose_json");
       form.append("timestamp_granularities[]", "word");
     } else {
-      // 時刻がないと、添削画面の「今回の自分」の語句だけの再生は押せなくなる（ほかは動く）
+      // 時刻がないと、振り返りの「今回の自分」の語句だけの再生は押せなくなる（ほかは動く）
       form.append("languages[]", "en");
       form.set("response_format", "json");
     }
@@ -209,7 +209,7 @@ const round2 = (n) => (Number.isFinite(n) ? Math.round(n * 100) / 100 : null);
 
 async function listen(audio, theme) {
   const base64 = Buffer.from(await audio.arrayBuffer()).toString("base64");
-  const prompt = `あなたは日本人学習者の英語シャドーイングを添削する、経験豊富な発音トレーナーです。
+  const prompt = `あなたは日本人学習者の英語シャドーイングを聴く、経験豊富な発音トレーナーです。
 録音は、学習者がお手本音声を聴きながら少し遅れて同じ英文を発話したものです。
 お手本の英文:
 """${theme.script}"""
@@ -325,11 +325,9 @@ async function stageAudio(form) {
   if (listening.status === "rejected")
     console.warn(`listening skipped: ${listening.reason?.message}`);
 
-  const previous = parseJsonField(form.get("previousPoints"), []);
   const payload = {
     v: 2,
     themeId: theme.id,
-    attemptNo: Math.max(1, Math.min(99, Number(form.get("attemptNo")) || 1)),
     duration: Number(form.get("duration")) || null,
     acoustic: parseJsonField(form.get("acousticStats"), null),
     transcript: heard.value.text.slice(0, 3000),
@@ -340,13 +338,6 @@ async function stageAudio(form) {
       listening.status === "rejected"
         ? String(listening.reason?.message ?? listening.reason).slice(0, 300)
         : undefined,
-    previous: (Array.isArray(previous) ? previous : [])
-      .slice(0, 6)
-      .map((p) => ({
-        targetText: String(p.targetText ?? "").slice(0, 120),
-        label: String(p.label ?? "").slice(0, 60),
-        observation: String(p.observation ?? "").slice(0, 200),
-      })),
     exp: Date.now() + TICKET_TTL_MS,
   };
   return { ticket: signTicket(payload), expiresAt: payload.exp };
@@ -396,14 +387,6 @@ function evidence(ticket) {
       `【音量の統計】平均レベル ${ticket.acoustic.averageLevel}、発話している割合 ${ticket.acoustic.activeSpeechRatio}、抑揚の幅 ${ticket.acoustic.levelVariation}`,
     );
   }
-  if (ticket.previous?.length) {
-    lines.push(
-      `【前回の改善ポイント（今回直せたかを必ず判定）】\n` +
-        ticket.previous
-          .map((p) => `- "${p.targetText}"（${p.label}）: ${p.observation}`)
-          .join("\n"),
-    );
-  }
   const phrases = scriptPhrases(theme.script);
   lines.push(
     `【語句の一覧（番号: 英語 [正しい発音] 起きる音声変化）】\n` +
@@ -414,21 +397,18 @@ function evidence(ticket) {
         )
         .join("\n"),
   );
-  lines.push(
-    `【今回は ${ticket.attemptNo} 回目の提出（同じ英文を4回繰り返して仕上げる学習）】`,
-  );
   return { theme, alignment, phrases, text: lines.join("\n\n") };
 }
 
-const COACH_RULES = `あなたはプロの英語シャドーイング・トレーナーです。日本人の社会人学習者の録音を、毎回ていねいに添削します。
+const COACH_RULES = `あなたはプロの英語シャドーイング・トレーナーです。日本人の社会人学習者の録音を、毎回ていねいに聴いて、語句ごとのメモを作ります。
 正しい発音のカタカナと、そうなるしくみの解説は、語句ごとに決まったものが画面に表示されます。あなたが書く必要はありません。
 あなたの仕事は、【語句の一覧】のどの語句が言えていて、どの語句がまだかを、根拠をもとに選ぶことです。
-添削の方針:
+方針:
 - 語句は必ず【語句の一覧】の番号（phraseId）で選ぶ。
 - 根拠のある指摘だけをする。文字起こし・突き合わせ結果・録音メモに表れていない問題をでっち上げない。
 - 改善ポイント（IMPROVE）は 0〜3 件。根拠がある語句からだけ選ぶ。根拠とは「録音を直接聴いたメモで issue / missing になっている語句」か「突き合わせで抜けた語・別の音に聞こえた語」のこと。根拠がなければ件数を埋めるために作らない（0件でもよい）。
 - 改善ポイントは「次の1回で直せること」を優先して選ぶ。
-- 前回の改善ポイントを今回直せていたら、その語句を GOOD に選ぶ。
+- 今回の録音だけを見て書く。過去の提出との比較（前回より良くなった、直った、まだ残っている など）は書かない。
 - 日本語は丁寧で前向きに書く。
 - カタカナの発音は、どの項目にも書かない（正しい発音は画面が表示するため。聞こえた音のカタカナも書かない）。`;
 
@@ -463,7 +443,7 @@ const feedbackItem = {
     observation: {
       type: "string",
       description:
-        "録音で何が起きていたか（日本語・1文。次回の判定に使う記録で、カタカナの発音は書かない）",
+        "録音で何が起きていたか（日本語・1文。カタカナの発音は書かない）",
     },
   },
 };
@@ -477,7 +457,6 @@ const FEEDBACK_SCHEMA = {
     "nextFocus",
     "feedback",
     "wordMarks",
-    "previousResults",
   ],
   properties: {
     scores: {
@@ -500,7 +479,7 @@ const FEEDBACK_SCHEMA = {
     coachComment: {
       type: "string",
       description:
-        "トレーナーからの講評。日本語・敬語で温かく3〜4文。「本日も学習お疲れ様でした✨」のようなねぎらいで始め、今回の全体像（前回からの変化があれば必ず触れる）→励まし の順。絵文字は2〜3個まで（✨🎉😊など）。最後の「以下、〜の添削です。」は画面側で付けるので書かない。",
+        "今回の録音のまとめ。日本語・敬語で2〜3文。1文目から録音の内容に入り（あいさつ・ねぎらいの決まり文句は書かない）、よく聞こえた所→次に気をつける所 の順に書く。過去の提出との比較は書かない。絵文字は使わない。",
     },
     nextFocus: {
       type: "object",
@@ -541,23 +520,6 @@ const FEEDBACK_SCHEMA = {
         },
       },
     },
-    previousResults: {
-      type: "array",
-      description: "前回の改善ポイントそれぞれについて、今回直せていたか",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["targetText", "result", "comment"],
-        properties: {
-          targetText: { type: "string" },
-          result: {
-            type: "string",
-            enum: ["improved", "continued", "uncertain"],
-          },
-          comment: { type: "string", description: "日本語・40字以内" },
-        },
-      },
-    },
   },
 };
 
@@ -570,7 +532,7 @@ async function stageFeedback(ticket, fast) {
   const { theme, alignment, phrases, text } = evidence(ticket);
   const result = await askClaude({
     system: COACH_RULES,
-    user: `${text}\n\n上の材料をもとに、添削結果を JSON で作成してください。completeness は再現率（${alignment.rate}%）から大きく外れないこと。`,
+    user: `${text}\n\n上の材料をもとに、採点結果を JSON で作成してください。completeness は再現率（${alignment.rate}%）から大きく外れないこと。`,
     schema: FEEDBACK_SCHEMA,
     label: "feedback",
     fast,
@@ -636,7 +598,6 @@ async function stageFeedback(ticket, fast) {
       wordMarks: result.wordMarks
         .filter((m) => inScript(m.targetText))
         .slice(0, 12),
-      previousResults: result.previousResults,
     },
   };
 }
