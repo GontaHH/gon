@@ -1,0 +1,168 @@
+/* 学習カレンダー（学習実績・ホーム）と「使い方」ページ */
+
+.study-card,
+.howto-card {
+  background: #fff;
+  border: 1px solid #14223914;
+  border-radius: 20px;
+  box-shadow: var(--shadow-sm);
+  padding: 22px;
+}
+.progress-page .study-card,
+.progress-page .study-storage-note,
+.howto-page > * {
+  width: 100%;
+  max-width: 640px;
+}
+
+/* ---- 連続日数 ---- */
+.study-streak { display: flex; align-items: center; gap: 14px; }
+.study-streak-icon {
+  flex: 0 0 48px; width: 48px; height: 48px; border-radius: 50%;
+  display: grid; place-items: center; background: #fff3ec; color: var(--coral);
+}
+.study-streak-icon svg { width: 22px; height: 22px; }
+.study-streak strong { display: block; color: var(--ink); font-size: 2rem; line-height: 1.1; letter-spacing: -0.03em; }
+.study-streak strong small { margin-left: 4px; font-size: 1rem; letter-spacing: 0; }
+.study-streak p { margin: 4px 0 0; color: var(--ink-soft); font-size: 0.84rem; line-height: 1.5; }
+
+/* ---- 印 ---- */
+.study-mark {
+  display: grid; place-items: center; width: 24px; height: 24px;
+  border-radius: 50%; box-sizing: border-box;
+}
+.study-mark svg { width: 15px; height: 15px; stroke-width: 3.2; }
+.study-mark.is-done { background: var(--teal); color: #fff; }
+.study-mark.is-missed { background: linear-gradient(#98a2ab, #98a2ab) center / 10px 3px no-repeat; }
+.study-mark.is-today { border: 2px dashed var(--teal); }
+
+/* ---- 今週（ホーム） ---- */
+.study-week-head .study-streak { flex: 1; min-width: 0; }
+.study-week-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.study-open {
+  display: inline-flex; align-items: center; flex: 0 0 auto; min-height: 44px; padding: 0;
+  border: 0; background: none; color: var(--teal-dark); font-size: 0.82rem; font-weight: 750; cursor: pointer;
+}
+.study-open svg { width: 17px; height: 17px; }
+.study-week {
+  display: grid; grid-template-columns: repeat(7, 1fr); margin: 16px 0 0; padding: 0; list-style: none;
+}
+.study-week li {
+  display: grid; justify-items: center; gap: 6px; padding: 8px 0; border-radius: 12px;
+  color: var(--ink-soft); font-size: 0.76rem; font-weight: 700;
+}
+.study-week li.is-today { background: var(--teal-soft); color: var(--teal-dark); }
+
+/* ---- 月のカレンダー ---- */
+.study-month-head { display: flex; align-items: center; justify-content: space-between; margin: 20px 0 6px; }
+.study-month-head h2 { margin: 0; color: var(--ink); font-size: 1.1rem; }
+.study-month-head button {
+  display: grid; place-items: center; width: 44px; height: 44px;
+  border: 0; border-radius: 50%; background: none; color: var(--ink); cursor: pointer;
+}
+.study-month-head button:disabled { opacity: 0.25; cursor: default; }
+.study-weekdays,
+.study-month { display: grid; grid-template-columns: repeat(7, 1fr); }
+.study-weekdays span { padding: 6px 0; text-align: center; color: var(--ink-soft); font-size: 0.74rem; font-weight: 700; }
+.study-month { row-gap: 2px; }
+.study-day {
+  display: grid; justify-items: center; align-content: center; gap: 4px; min-height: 58px; padding: 5px 0;
+  border: 0; border-radius: 12px; background: none; color: var(--ink);
+  font: inherit; font-size: 0.86rem; font-weight: 650;
+}
+.study-day:not(:disabled) { cursor: pointer; }
+.study-day.is-future { color: #a9b1b8; }
+.study-day.is-today { background: var(--teal-soft); color: var(--teal-dark); }
+.study-day.is-selected { box-shadow: inset 0 0 0 2px var(--teal); }
+.study-legend {
+  display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 14px 0 0; padding: 12px 0 0; list-style: none;
+  border-top: 1px solid var(--line); color: var(--ink-soft); font-size: 0.78rem;
+}
+.study-legend li { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.study-legend .study-mark { width: 18px; height: 18px; }
+.study-legend .study-mark svg { width: 11px; height: 11px; }
+.study-rule { margin: 10px 0 0; color: var(--ink-soft); font-size: 0.8rem; line-height: 1.7; }
+.study-attempts { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.study-attempts h3 { margin: 0 0 6px; color: var(--ink); font-size: 0.9rem; }
+.study-attempts button {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 52px;
+  padding: 6px 0; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+}
+.study-attempts strong { display: block; font-size: 0.92rem; }
+.study-attempts small { color: var(--ink-soft); font-size: 0.78rem; }
+.study-attempts svg { flex: 0 0 18px; width: 18px; color: var(--ink-soft); }
+.study-storage-note { display: flex; gap: 10px; color: var(--ink-soft); }
+.study-storage-note svg { flex: 0 0 18px; width: 18px; height: 18px; margin-top: 2px; color: var(--teal); }
+.study-storage-note p { margin: 0; font-size: 0.8rem; line-height: 1.7; }
+.study-storage-note strong { display: block; color: var(--ink); font-size: 0.84rem; }
+
+/* ---- 使い方 ---- */
+.howto-tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.howto-tabs button {
+  display: grid; justify-items: center; gap: 5px; min-height: 60px; padding: 8px 0;
+  border: 0; border-radius: 14px; background: #ffffff99; color: var(--ink-soft); font: inherit; cursor: pointer;
+}
+.howto-tabs b {
+  display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+  background: #e5e9e4; color: var(--ink); font-size: 0.8rem;
+}
+.howto-tabs span { font-size: 0.7rem; font-weight: 750; white-space: nowrap; }
+.howto-tabs button.is-active { background: var(--teal-soft); color: var(--teal-dark); }
+.howto-tabs button.is-active b { background: var(--teal); color: #fff; }
+.howto-card h2 { margin: 0; color: var(--ink); font-size: 1.35rem; line-height: 1.4; letter-spacing: -0.02em; }
+.howto-lead { margin: 8px 0 0; color: var(--ink-soft); font-size: 0.94rem; line-height: 1.75; }
+.howto-items { display: grid; gap: 18px; margin: 22px 0 0; padding: 0; list-style: none; }
+.howto-items li { display: flex; gap: 12px; }
+.howto-no {
+  flex: 0 0 28px; height: 28px; display: grid; place-items: center; border-radius: 999px;
+  background: var(--navy); color: #fff; font-size: 0.84rem; font-weight: 750;
+}
+.howto-no.is-wide { flex-basis: 58px; font-size: 0.8rem; }
+.howto-items strong { display: block; color: var(--ink); font-size: 1rem; line-height: 1.75; }
+.howto-items p { margin: 2px 0 0; color: #3d4a5b; font-size: 0.92rem; line-height: 1.75; }
+.howto-tips { margin-top: 22px; padding: 16px; border-radius: 14px; background: #f5f7f3; }
+.howto-tips h3 { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--ink); font-size: 0.92rem; }
+.howto-tips h3 svg { width: 17px; height: 17px; color: var(--teal); }
+.howto-tips dl { display: grid; gap: 10px; margin: 10px 0 0; }
+.howto-tips dt { color: var(--teal-dark); font-size: 0.84rem; font-weight: 750; }
+.howto-tips dd { margin: 1px 0 0; color: #3d4a5b; font-size: 0.88rem; line-height: 1.7; }
+.howto-note {
+  margin: 20px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--lime-soft);
+  color: var(--ink); font-size: 0.88rem; line-height: 1.7;
+}
+.howto-actions { display: flex; gap: 10px; }
+.howto-actions button { min-height: 48px; border-radius: 999px !important; }
+.howto-actions .primary-cta { flex: 1; }
+.howto-figure { margin-top: 18px; padding: 16px; border-radius: 14px; background: #f5f7f3; }
+.howto-figure-row { display: flex; align-items: center; gap: 10px; }
+.howto-figure-row + .howto-figure-row { margin-top: 10px; }
+.howto-figure-row > span { flex: 0 0 48px; color: var(--ink); font-size: 0.8rem; font-weight: 750; }
+.howto-figure-row > div { flex: 1; display: flex; gap: 5px; }
+.howto-figure-row i { height: 16px; border-radius: 6px; }
+.howto-figure-row i:nth-child(1) { flex: 3; }
+.howto-figure-row i:nth-child(2) { flex: 5; }
+.howto-figure-row i:nth-child(3) { flex: 4; }
+.howto-figure-row.is-model > div { padding-right: 14%; }
+.howto-figure-row.is-model i { background: var(--navy); }
+.howto-figure-row.is-own > div { padding-left: 14%; }
+.howto-figure-row.is-own i { background: var(--teal); }
+.howto-figure small { display: block; margin-top: 10px; color: var(--ink-soft); font-size: 0.78rem; text-align: center; }
+.howto-entry {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 14px 16px;
+  border: 1px solid #0b8f8a33; border-radius: 18px; background: var(--teal-soft);
+  color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+}
+.howto-entry > span {
+  flex: 0 0 42px; height: 42px; display: grid; place-items: center; border-radius: 50%; background: var(--teal); color: #fff;
+}
+.howto-entry > span svg { width: 20px; height: 20px; }
+.howto-entry > div { flex: 1; }
+.howto-entry strong { display: block; font-size: 0.98rem; line-height: 1.5; }
+.howto-entry small { color: #3d4a5b; font-size: 0.8rem; }
+.howto-entry > svg { flex: 0 0 20px; color: var(--teal-dark); }
+
+/* 「使い方」が増えて5つになった下のメニュー */
+.mobile-bottom-nav { grid-template-columns: repeat(5, 1fr); }
+.study-card button:focus-visible,
+.howto-page button:focus-visible,
+.howto-entry:focus-visible { outline: 3px solid var(--teal); outline-offset: 2px; }

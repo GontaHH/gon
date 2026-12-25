@@ -1,4 +1,4 @@
-import { Check, Clock3 } from "lucide-react";
+import { Check } from "lucide-react";
 import { SCORE_KEYS } from "../lib/labels";
 
 export function BrandMark({ compact: e = !1 }) {
@@ -45,8 +45,4 @@ export function ScoreStrip({ scores: e }) {
       ))}
     </div>
   );
-}
-
-export function ClockIcon() {
-  return <Clock3 size={18} />;
 }

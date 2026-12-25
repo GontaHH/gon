@@ -4,11 +4,10 @@ import {
   ArrowRight,
   BookOpen,
   Bookmark,
-  ChartColumn,
+  CalendarDays,
   Check,
   ChevronDown,
   ChevronLeft,
-  ChevronRight,
   CircleAlert,
   CircleCheck,
   Clock3,
@@ -34,11 +33,9 @@ import {
   Square,
   Target,
   Trash2,
-  TrendingUp,
   Volume2,
   WandSparkles,
   X,
-  Zap,
 } from "lucide-react";
 import {
   useCallback,
@@ -49,7 +46,6 @@ import {
 } from "react";
 import {
   BrandMark,
-  ClockIcon,
   RoundDots,
   ScoreStrip,
 } from "./components/common";
@@ -93,10 +89,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./components/ui/dialog";
+import { HowToEntry, HowToPage } from "./components/howto";
 import { Input } from "./components/ui/input";
 import { Progress } from "./components/ui/progress";
 import { Slider } from "./components/ui/slider";
 import { Switch } from "./components/ui/switch";
+import { StudyCalendar, StudyWeek } from "./components/study";
 import {
   CATEGORIES,
   CATEGORY_COLORS,
@@ -106,6 +104,7 @@ import {
 } from "./data/themes";
 import { createJobId, runAnalysisPipeline, submitStage } from "./lib/api";
 import { withGuide } from "./lib/pronunciation";
+import { useToday } from "./lib/useToday";
 import { keepScreenOn } from "./lib/wakeLock";
 import { FOCUS_CATEGORY_LABELS } from "./lib/labels";
 import { savedFeedback } from "./lib/takes";
@@ -218,7 +217,8 @@ export default function ShadowingApp() {
     ),
     latestAttempt = getLatestAttempt(store, theme.id),
     themeAttempts = store.progress[theme.id]?.attempts ?? [],
-    stats = useMemo(() => computeStats(store), [store]),
+    today = useToday(),
+    stats = useMemo(() => computeStats(store, today), [store, today]),
     // 過去の記録も、語句・読み・解説は課題ごとに固定のものに置き換えて見せる
     latestFeedback = useMemo(
       () =>
@@ -279,6 +279,7 @@ export default function ShadowingApp() {
           `assessing`,
           `feedback`,
           `progress`,
+          `howto`,
           `settings`,
         ].includes(t) && setView(t),
           n && THEME_BY_ID[n] && setThemeId(n));
@@ -1055,7 +1056,12 @@ export default function ShadowingApp() {
       {
         view: `progress`,
         label: `学習実績`,
-        icon: ChartColumn,
+        icon: CalendarDays,
+      },
+      {
+        view: `howto`,
+        label: `使い方`,
+        icon: BookOpen,
       },
       {
         view: `settings`,
@@ -1159,15 +1165,10 @@ export default function ShadowingApp() {
                   : `最初のテーマを選んで、4回のループを始めましょう。`}
               </p>
             </div>
-            <div className="streak-chip">
-              <Zap size={17} fill="currentColor" />
-              <span>
-                <strong>{stats.streak}</strong>
-                {` `}
-                {stats.streak === 1 ? `day` : `days`}
-              </span>
-            </div>
           </section>
+          {hydrated && stats.allAttempts.length === 0 && (
+            <HowToEntry onOpen={() => navigate(`howto`)} />
+          )}
           <section className="continue-card">
             <div className="continue-visual" aria-hidden="true">
               <span className="continue-orbit orbit-one" />
@@ -1231,48 +1232,12 @@ export default function ShadowingApp() {
               </Button>
             </div>
           </section>
-          <section className="metric-grid" aria-label="今週の学習実績">
-            <article>
-              <span className="metric-icon teal">
-                <ClockIcon />
-              </span>
-              <div>
-                <strong>{stats.weeklyStudyDays}</strong>
-                <small>/ 4日</small>
-              </div>
-              <p>今週の練習日</p>
-            </article>
-            <article>
-              <span className="metric-icon orange">
-                <Mic size={18} />
-              </span>
-              <div>
-                <strong>{stats.currentWeekAttempts.length}</strong>
-                <small>回</small>
-              </div>
-              <p>今週の正式提出</p>
-            </article>
-            <article>
-              <span className="metric-icon violet">
-                <BookOpen size={18} />
-              </span>
-              <div>
-                <strong>{stats.attemptedThemeCount}</strong>
-                <small>本</small>
-              </div>
-              <p>取り組んだテーマ</p>
-            </article>
-            <article>
-              <span className="metric-icon blue">
-                <CircleCheck size={18} />
-              </span>
-              <div>
-                <strong>{stats.completedThemeCount}</strong>
-                <small>本</small>
-              </div>
-              <p>4回仕上げたテーマ</p>
-            </article>
-          </section>
+          <StudyWeek
+            days={stats.days}
+            streak={stats.streak}
+            today={today}
+            onOpen={() => navigate(`progress`)}
+          />
           <section className="section-block">
             <div className="section-heading">
               <div>
@@ -2199,268 +2164,37 @@ export default function ShadowingApp() {
         </div>
       );
     },
-    renderProgress = () => {
-      let {
-          allAttempts: e,
-          currentWeekAttempts: t,
-          previousWeekAttempts: n,
-          weeklyStudyDays: r,
-          streak: i,
-          resolvedCount: a,
-          resolvedBreakdown: o,
-          attemptedThemeCount: s,
-          completedThemeCount: c,
-          completionRate: l,
-          trendTheme: u,
-          trendAttempts: d,
-          focusStats: f,
-        } = stats,
-        p =
-          o.length > 0
-            ? o
-                .slice(0, 3)
-                .map(([e, t]) => e + ` ` + t)
-                .join(` · `)
-            : `改善判定がつくと内訳を表示します`;
-      return (
-        <div className="progress-page page-stack">
-          <header className="page-heading split-heading">
-            <div>
-              <p className="eyebrow">YOUR LEARNING SIGNALS</p>
-              <h1>学習実績</h1>
-              <p>実際に正式提出した履歴から、学習量と変化を集計します。</p>
-            </div>
-            <div className="streak-large">
-              <Zap fill="currentColor" />
-              <div>
-                <strong>{i}</strong>
-                <span>{i === 1 ? `day streak` : `days streak`}</span>
-              </div>
-            </div>
-          </header>
-          <section className="progress-summary-grid">
-            <article>
-              <small>今週の学習日</small>
-              <strong>
-                {r}
-                <span>/4日</span>
-              </strong>
-              <Progress value={Math.min(100, r * 25)} />
-            </article>
-            <article>
-              <small>正式提出</small>
-              <strong>
-                {e.length}
-                <span>回</span>
-              </strong>
-              <p>
-                {`今週 `}
-                {t.length}
-                {`回 · 先週 `}
-                {n.length}回
-              </p>
-            </article>
-            <article>
-              <small>解決した指摘</small>
-              <strong>
-                {a}
-                <span>件</span>
-              </strong>
-              <p>{p}</p>
-            </article>
-            <article>
-              <small>4回完了率</small>
-              <strong>
-                {l}
-                <span>%</span>
-              </strong>
-              <Progress value={l} />
-              <p>
-                {c}/{s || 0}テーマ
-              </p>
-            </article>
-          </section>
-          <div className="analytics-grid">
-            <section className="content-card score-trend-card">
-              <div className="section-heading">
-                <div>
-                  <p className="eyebrow">SCORE TREND</p>
-                  <h2>同一テーマ内の変化</h2>
-                </div>
-                <Badge className="soft-badge">
-                  {u?.titleEn ?? `提出履歴なし`}
-                </Badge>
-              </div>
-              {d.length > 0 ? (
-                <>
-                  <div
-                    className="trend-chart"
-                    role="img"
-                    aria-label="AccuracyとFluencyの実績推移"
-                  >
-                    <div className="chart-y">
-                      <span>100</span>
-                      <span>75</span>
-                      <span>50</span>
-                      <span>25</span>
-                    </div>
-                    <div className="chart-grid">
-                      <i />
-                      <i />
-                      <i />
-                      <i />
-                    </div>
-                    {d.map((e, t) => (
-                      <div
-                        key={`accuracy-` + e.id}
-                        className="chart-point accuracy"
-                        style={{
-                          left:
-                            (d.length === 1
-                              ? 50
-                              : 14 + t * (72 / (d.length - 1))) + `%`,
-                          bottom: e.scores.accuracy + `%`,
-                        }}
-                      >
-                        <span>{e.scores.accuracy}</span>
-                      </div>
-                    ))}
-                    {d.map((e, t) => (
-                      <div
-                        key={`fluency-` + e.id}
-                        className="chart-point fluency"
-                        style={{
-                          left:
-                            (d.length === 1
-                              ? 50
-                              : 14 + t * (72 / (d.length - 1))) + `%`,
-                          bottom: e.scores.fluency + `%`,
-                        }}
-                      >
-                        <span>{e.scores.fluency}</span>
-                      </div>
-                    ))}
-                    <div className="chart-x">
-                      {d.map((e) => (
-                        <span key={e.id}>{e.attemptNo}回目</span>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="chart-legend">
-                    <span>
-                      <i className="accuracy" />
-                      {` Accuracy`}
-                    </span>
-                    <span>
-                      <i className="fluency" />
-                      {` Fluency`}
-                    </span>
-                    <small>
-                      {d.length >= 2
-                        ? `正式提出の実績値`
-                        : `2回目以降に変化を比較できます`}
-                    </small>
-                  </div>
-                </>
-              ) : (
-                <div className="analytics-empty">
-                  <TrendingUp />
-                  <strong>まだスコア履歴がありません</strong>
-                  <p>録音を正式提出すると、テーマ別の推移が表示されます。</p>
-                </div>
-              )}
-            </section>
-            <section className="content-card sound-stats-card">
-              <div>
-                <p className="eyebrow">SOUND PATTERNS</p>
-                <h2>音現象別の現在地</h2>
-              </div>
-              {f.length > 0 ? (
-                <div className="sound-stat-list">
-                  {f.map((e) => (
-                    <div key={e.category}>
-                      <div>
-                        <strong>{e.label}</strong>
-                        <span className={`sound-status status-` + e.status}>
-                          {e.status}
-                        </span>
-                      </div>
-                      <Progress value={e.value} />
-                      <small>{e.value}%</small>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="analytics-empty compact">
-                  <Ear />
-                  <strong>音の傾向はまだありません</strong>
-                  <p>最初の正式提出後に、重点別の状態を集計します。</p>
-                </div>
-              )}
-            </section>
-          </div>
-          <section className="content-card history-table-card">
-            <div className="section-heading">
-              <div>
-                <p className="eyebrow">RECENT ATTEMPTS</p>
-                <h2>最近の正式提出</h2>
-              </div>
-              <Badge className="soft-badge">{e.length}件</Badge>
-            </div>
-            <div className="history-list">
-              {e.length > 0 ? (
-                e
-                  .slice()
-                  .reverse()
-                  .slice(0, 8)
-                  .map((e) => {
-                    let t = THEME_BY_ID[e.themeId];
-                    return t ? (
-                      <button
-                        key={e.id}
-                        onClick={() => {
-                          (setCurrentAttempt(e),
-                            navigate(`feedback`, e.themeId));
-                        }}
-                      >
-                        <span
-                          className="history-icon"
-                          style={{
-                            background: t.color,
-                          }}
-                        >
-                          <Mic />
-                        </span>
-                        <div>
-                          <strong>{t.titleJa}</strong>
-                          <small>
-                            {e.attemptNo}
-                            {`回目 · `}
-                            {formatDateTime(e.submittedAt)}
-                          </small>
-                        </div>
-                        <span className="history-score">
-                          {e.scores.accuracy}
-                          <small>Accuracy</small>
-                        </span>
-                        <ChevronRight />
-                      </button>
-                    ) : null;
-                  })
-              ) : (
-                <div className="history-empty">
-                  <History />
-                  <strong>正式提出はまだありません</strong>
-                  <p>
-                    録音を提出すると、ここから過去のフィードバックを開けます。
-                  </p>
-                </div>
-              )}
-            </div>
-          </section>
-        </div>
-      );
-    },
+    renderProgress = () => (
+      <div className="progress-page page-stack">
+        <header className="page-heading">
+          <h1>学習実績</h1>
+          <p>やった日と、続いている日数がわかります。</p>
+        </header>
+        <StudyCalendar
+          days={stats.days}
+          streak={stats.streak}
+          today={today}
+          themeTitle={(id) => THEME_BY_ID[id]?.titleJa ?? `以前の課題`}
+          onOpenAttempt={(attempt) => {
+            if (!THEME_BY_ID[attempt.themeId]) return;
+            (setCurrentAttempt(attempt),
+              navigate(`feedback`, attempt.themeId));
+          }}
+        />
+      </div>
+    ),
+    renderHowTo = () => (
+      <HowToPage
+        startLabel={
+          stats.allAttempts.length > 0 ? `ホームへ戻る` : `最初の課題をはじめる`
+        }
+        onStart={() =>
+          stats.allAttempts.length > 0
+            ? navigate(`home`)
+            : navigate(`practice`, THEMES[0].id)
+        }
+      />
+    ),
     renderSettings = () => (
       <div className="settings-page page-stack">
         <header className="page-heading">
@@ -2650,9 +2384,11 @@ export default function ShadowingApp() {
                   ? renderFeedback()
                   : view === `progress`
                     ? renderProgress()
-                    : view === `settings`
-                      ? renderSettings()
-                      : renderHome(),
+                    : view === `howto`
+                      ? renderHowTo()
+                      : view === `settings`
+                        ? renderSettings()
+                        : renderHome(),
     isFocusMode = [`practice`, `record`, `assessing`, `feedback`].includes(
       view,
     );

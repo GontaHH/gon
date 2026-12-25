@@ -21,7 +21,7 @@ let vite;
 let notes;
 let review;
 before(async () => {
-  vite = await createServer({ server: { middlewareMode: true }, appType: "custom", logLevel: "error" });
+  vite = await createServer({ server: { middlewareMode: true, hmr: false, ws: false }, appType: "custom", logLevel: "error" });
   notes = await vite.ssrLoadModule("/src/components/notes.jsx");
   review = await vite.ssrLoadModule("/src/components/review.jsx");
 });
