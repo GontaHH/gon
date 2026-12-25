@@ -331,6 +331,28 @@ test("採点に失敗した提出も1日5回までで止め、失敗の分も費
   assert.equal(await spent(), before + 5 * 12);
 });
 
+test("受け付けを止めているあいだ、新しい提出は AI に送らず、途中だった提出は結果まで返す", async () => {
+  const audio = new Blob([new Uint8Array(5000)], { type: "audio/wav" });
+  const slot = slots.pop();
+  const first = { jobId: createJobId(), inviteCode: codeOf(slot) };
+  const started = await post({ stage: "audio", audio, themeId: theme.id, ...first });
+  process.env.MONTHLY_BUDGET_YEN = "0";
+  try {
+    const from = calls.length;
+    const { body } = await post({ stage: "audio", audio, themeId: theme.id });
+    assert.equal(body.error.code, "paused");
+    assert.match(body.error.message, /受け付けを止めています.*過去の記録/);
+    assert.equal(calls.length, from);
+    // 通信が切れて、聞き取りの結果を受け取り直す
+    const again = await post({ stage: "audio", audio, themeId: theme.id, ...first });
+    assert.equal(again.body.ticket, started.body.ticket);
+    assert.equal(calls.length, from);
+    assert.ok((await post({ stage: "feedback", ticket: started.body.ticket, ...first })).body.assessment);
+  } finally {
+    delete process.env.MONTHLY_BUDGET_YEN;
+  }
+});
+
 // ---------------------------------------------------------------- Claude への切り替え
 
 const newTicket = async () => {

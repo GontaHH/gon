@@ -30,6 +30,7 @@ const NOTICES = new Set([
   "daily_limit",
   "too_many_tries",
   "budget_reached",
+  "paused",
   "outdated",
 ]);
 /** やり直しの上限と、1回目からの待ち時間（ミリ秒）。通信切れの取り直しは採点をやり直さない。 */

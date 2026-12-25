@@ -100,7 +100,7 @@ function InviteForm({ onReady }) {
   );
 }
 
-/** 「今日の採点：あと1回」。コードがない・確認できないときは何も出さない。 */
+/** 「今日の採点：あと1回」。受け付けを止めているときは、そのお知らせ。コードがない・確認できないときは何も出さない。 */
 export function RemainingToday() {
   const [state, setState] = useState(null);
   useEffect(() => {
@@ -117,9 +117,11 @@ export function RemainingToday() {
   if (!state) return null;
   return (
     <p className="remaining-today" role="status">
-      {state.remaining > 0
-        ? `今日の採点：あと${state.remaining}回`
-        : "今日の採点は終わりました。日本時間の0時を過ぎると、また提出できます。"}
+      {state.paused
+        ? "いまは新しい提出の受け付けを止めています。練習と過去の記録は、そのまま使えます。"
+        : state.remaining > 0
+          ? `今日の採点：あと${state.remaining}回`
+          : "今日の採点は終わりました。日本時間の0時を過ぎると、また提出できます。"}
     </p>
   );
 }

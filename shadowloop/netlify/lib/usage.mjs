@@ -16,6 +16,12 @@ import { ApiError } from "./errors.mjs";
 import { JOB_ID } from "./jobs.mjs";
 
 const STORE = "usage";
+/**
+ * 新しい提出だけを止めるスイッチ。問題が出たら true にして公開する（戻すときは false）。
+ * 受け付け済みの提出は最後まで採点し、練習と過去の記録は使える。
+ * Netlify で MONTHLY_BUDGET_YEN を 0 にして公開し直しても、同じように止まる（空にすると既定に戻り、止まらない）。
+ */
+const STOP_SUBMISSIONS = false;
 /** 1日に受け付ける提出の数。失敗は回数に入れないが、際限なく繰り返せないようにする */
 const DAILY_JOBS = 5;
 /** 1つの提出で、同じ段階の AI を動かす回数（画面の自動のやり直しは、多くて4回） */
@@ -52,6 +58,14 @@ export function monthlyBudget() {
   const yen = Number(env("MONTHLY_BUDGET_YEN") || 2000);
   return Number.isFinite(yen) && yen >= 0 ? yen : 0; // 書き間違いのときは止める側に倒す
 }
+
+export const isPaused = () => STOP_SUBMISSIONS || monthlyBudget() === 0;
+export const pausedError = () =>
+  new ApiError(
+    503,
+    "paused",
+    "いまは新しい提出の受け付けを止めています。回数は減っていません。お手本での練習と、過去の記録は、そのまま使えます。",
+  );
 
 const read = async (store, key) =>
   (await store.getWithMetadata(key, { type: "json" }))?.data ?? null;
@@ -162,6 +176,7 @@ export function meter(member, jobId, stage, clock = Date.now) {
     async start() {
       if (!JOB_ID.test(jobId))
         throw new ApiError(400, "outdated", "画面が古くなっています。ページを再読み込みしてから提出してください。");
+      if (stage === "audio" && isPaused()) throw pausedError();
       const now = clock();
       await guarded(async (store) => {
         // 0時をまたいだ提出は、始めた日の回数に入れる

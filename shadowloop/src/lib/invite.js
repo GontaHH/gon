@@ -13,7 +13,7 @@ export const NEEDS_INVITE = new Set(["invite_required", "invite_invalid", "conse
  * コードを確かめ、今日の残り回数を受け取る。
  * @param {string} code
  * @param {{consent?: boolean, adult?: boolean}} [agreed] 本人が画面で入れたチェック
- * @returns {Promise<{consented: boolean, remaining: number, limit: number}>}
+ * @returns {Promise<{consented: boolean, remaining: number, limit: number, paused: boolean}>}
  */
 export async function checkInvite(code, agreed = {}) {
   let res;

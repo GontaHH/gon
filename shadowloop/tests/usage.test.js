@@ -185,9 +185,29 @@ test("既定の月2,000円に、10人の1週間（1日1回）と本人の1か月
   assert.equal(monthlyBudget(), 2000);
 });
 
-test("費用の上限の書き間違いは、上限なしにしない", async () => {
-  process.env.MONTHLY_BUDGET_YEN = "4,000円";
-  await assert.rejects(run(createJobId(now), "audio"), refused("budget_reached"));
+test("費用の上限を0にする・書き間違えると、新しい提出を断る。空なら既定の2,000円に戻る", async () => {
+  for (const value of ["0", " 0 ", "０", "4,000円"]) {
+    process.env.MONTHLY_BUDGET_YEN = value;
+    await assert.rejects(run(createJobId(now), "audio"), refused("paused"), value);
+  }
+  for (const value of ["", " "]) {
+    process.env.MONTHLY_BUDGET_YEN = value;
+    assert.equal(monthlyBudget(), 2000);
+  }
+});
+
+test("受け付けを止めても、受け付け済みの提出は最後まで採点し、断った分は回数にも失敗にも数えない", async () => {
+  const id = createJobId(now);
+  await run(id, "audio");
+  const before = await spent();
+  process.env.MONTHLY_BUDGET_YEN = "0";
+  for (let i = 0; i < 6; i += 1) await assert.rejects(run(createJobId(now), "audio"), refused("paused"));
+  await run(id, "feedback");
+  assert.equal(await spent(), before);
+  assert.equal(await left(), 1);
+  delete process.env.MONTHLY_BUDGET_YEN;
+  await grade();
+  assert.equal(await left(), 0);
 });
 
 test("記録できないときは採点を始めない", async () => {
@@ -231,12 +251,15 @@ test("同意は、2つのチェックがそろったときだけ記録する", a
     return { status: res.status, ...(await res.json()) };
   };
   const code = "ABCD-2345";
-  assert.deepEqual(await ask({ code }), { status: 200, consented: false, remaining: 2, limit: 2 });
+  assert.deepEqual(await ask({ code }), { status: 200, consented: false, remaining: 2, limit: 2, paused: false });
   assert.equal((await ask({ code, consent: true })).consented, false);
   assert.equal((await ask({ code, adult: true })).consented, false);
   assert.equal((await ask({ code, consent: true, adult: true })).consented, true);
   assert.equal((await ask({ code })).consented, true);
-  assert.deepEqual(await ask({ code: "EFGH-6789" }), { status: 200, consented: false, remaining: 1, limit: 1 }, "ほかの人の同意にはならない");
+  assert.deepEqual(await ask({ code: "EFGH-6789" }), { status: 200, consented: false, remaining: 1, limit: 1, paused: false }, "ほかの人の同意にはならない");
+  process.env.MONTHLY_BUDGET_YEN = "0";
+  assert.equal((await ask({ code })).paused, true);
+  assert.equal((await ask({ code: "EFGH-6789", consent: true, adult: true })).error.code, "paused");
   const wrong = await ask({ code: "ZZZZ-9999", consent: true, adult: true });
   assert.deepEqual([wrong.status, wrong.error.code], [401, "invite_invalid"]);
 });
