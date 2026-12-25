@@ -81,7 +81,7 @@ export function PracticeNotes({ takeNo, focus, items, onStart, onReview }) {
   return (
     <main className="practice-notes">
       <header className="practice-notes-head">
-        <p className="eyebrow">BEFORE YOU LISTEN</p>
+        <p className="eyebrow">前の録音のメモ</p>
         <h1>お手本の前に、メモを読む</h1>
         <p>
           {takeNo}
