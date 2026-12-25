@@ -19,7 +19,8 @@
 | 下部の再生バー | 練習画面と添削画面の下部に固定し、スクロールしても消えない。再生・一時停止、シーク、経過／残り時間を常に表示する。<br>練習画面：お手本音声（速度の切り替え・3秒戻る／進む・区間リピート・録音へ進む）。<br>添削画面：「添削」タブは自分の録音、「スクリプト」タブはお手本音声。 |
 
 録音は聴き比べのため、ブラウザの IndexedDB に保存します（最大60件・90日）。
-サーバーには保存しません。採点結果の文字だけは、通信が切れても受け取り直せるように約1日サーバーに残します。
+サーバーには保存しません。採点結果の文字（聞き取った英文を含む）だけは、通信が切れても受け取り直せるように約1日サーバーに残します。
+1日たったものは、提出のときと、3時間ごとの自動の掃除（`netlify/functions/clean-up-jobs.mjs`）で消します（長くても約27時間）。
 
 ## 正しい発音（固定データ）
 
@@ -57,6 +58,7 @@ shadowloop/
 │  ├─ data/pronunciation.js        全課題の読みと音声変化（自動生成）
 │  └─ styles/app.css, review.css   デザイン（app.css は復元元のビルド済み CSS）
 ├─ netlify/functions/analyze-shadowing.mjs   AI 添削 API（/api/analyze-shadowing）
+├─ netlify/functions/clean-up-jobs.mjs  1日たった採点結果を消す（3時間ごと）
 ├─ netlify/lib/jobs.mjs            採点結果の一時保存
 ├─ scripts/                        固定の発音データを作る道具
 ├─ public/                         アイコン・マニフェスト・Service Worker・_headers

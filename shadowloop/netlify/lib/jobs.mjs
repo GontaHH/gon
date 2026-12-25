@@ -2,7 +2,8 @@
 //
 // 採点中に画面を閉じる・回線が切り替わるなどで通信が切れても、サーバーの処理は最後まで進む。
 // 結果をここに残しておき、画面から同じ jobId で取り直せるようにする。
-// 保存するのは文字の結果だけ（録音は保存しない）。1日たったものは次の提出のときに消す。
+// 保存するのは文字の結果だけ（録音は保存しない）。1日たったものは、提出のときと、
+// 3時間ごとの自動の掃除（functions/clean-up-jobs.mjs）で消す。
 
 import { getStore } from "@netlify/blobs";
 
@@ -71,7 +72,7 @@ export async function runOnce(jobId, stage, run, { waitMs = WAIT_MS, pollMs = PO
   return result;
 }
 
-/** 1日たった結果を消す。 */
+/** 1日たった結果を消す。消した件数と、失敗したときはその理由を返す（提出の処理は止めない）。 */
 export async function cleanUpJobs(now = Date.now()) {
   try {
     const store = openStore();
@@ -81,7 +82,9 @@ export async function cleanUpJobs(now = Date.now()) {
       return at === null || now - at > KEEP_MS;
     });
     await Promise.all(old.map(({ key }) => store.delete(key)));
+    return { removed: old.length };
   } catch (err) {
     console.warn(`job cleanup skipped: ${err.message}`);
+    return { removed: 0, failed: err.message };
   }
 }

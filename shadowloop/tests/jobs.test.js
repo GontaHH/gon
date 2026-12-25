@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { cleanUpJobs, runOnce, useStore } from "../netlify/lib/jobs.mjs";
 import { memoryStore } from "./memory-store.js";
 import { createJobId } from "../src/lib/api.js";
+import cleanUp, { config } from "../netlify/functions/clean-up-jobs.mjs";
 
 let store;
 beforeEach(() => {
@@ -74,4 +75,25 @@ test("1日たった結果だけを消す", async () => {
   await runOnce(fresh, "audio", async () => ({ v: 1 }));
   await cleanUpJobs();
   assert.deepEqual(store.keys(), [`${fresh}/audio`]);
+});
+
+test("次の提出がなくても、自動の掃除だけで1日たった結果が消える", async () => {
+  const hour = 3600000;
+  const old = createJobId(Date.now() - 25 * hour);
+  const recent = createJobId(Date.now() - 23 * hour);
+  for (const id of [old, recent])
+    for (const stage of ["audio", "feedback", "sounds"])
+      await runOnce(id, stage, async () => ({ v: 1 }));
+  await cleanUp();
+  assert.equal(store.size(), 3);
+  assert.ok(store.keys().every((key) => key.startsWith(recent)));
+  assert.equal(config.schedule, "0 */3 * * *");
+  assert.equal(config.path, undefined, "定期実行の関数は URL を持たない");
+});
+
+test("掃除に失敗したら、記録に残るように失敗として終わる", async () => {
+  useStore(() => {
+    throw new Error("no blobs");
+  });
+  await assert.rejects(cleanUp(), /no blobs/);
 });
