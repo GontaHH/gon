@@ -83,11 +83,14 @@ test("2回目以降の練習は、メモを読む画面 → 印のない英文�
   const notes = render({ view: "practice", step: "notes", store });
   assert.match(notes, /前の録音のメモ/);
   assert.match(notes, /お手本を聴く画面へ/);
-  assert.ok(!notes.includes(theme.script) && !notes.includes("practice-dock"));
+  assert.ok(!notes.includes("practice-dock"));
+  // 2回提出したあとは、1回目のメモと例文の読みも出る
+  assert.match(text(notes), /2回目の録音のメモ.*これまでの回のメモ.*1回目.*例文の読み/);
   const listen = render({ view: "practice", step: "listen", store });
   assert.ok(listen.includes(`<p lang="en">${theme.script}</p>`));
   assert.ok(listen.includes("practice-dock") && listen.includes("メモをもう一度読む"));
-  assert.doesNotMatch(text(listen), /聞き取れませんでした|音のしくみ|しっかり聞こえた/);
+  assert.doesNotMatch(text(listen), /聞き取れませんでした|音のしくみ|しっかり聞こえた|これまでの回|例文の読み|script-reading/);
+  assert.doesNotMatch(listen, /script-reading|earlier-/);
   // 1回目はメモがないので、すぐお手本の画面になる
   assert.ok(render({ view: "practice", step: "notes" }).includes("practice-dock"));
 });

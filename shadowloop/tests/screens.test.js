@@ -6,8 +6,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 import { THEME_BY_ID } from "../src/data/themes.js";
-import { savedFeedback, shownComment } from "../src/lib/takes.js";
-import { withGuide } from "../src/lib/pronunciation.js";
+import { earlierNotes, savedFeedback, shownComment } from "../src/lib/takes.js";
+import { scriptPhrases, withGuide } from "../src/lib/pronunciation.js";
 import { buildReview } from "../src/lib/review.js";
 
 const theme = THEME_BY_ID["meeting-alignment"];
@@ -28,12 +28,51 @@ before(async () => {
 after(() => vite?.close());
 const html = (component, props) => renderToStaticMarkup(createElement(component, props));
 
-test("練習前のメモ：固定の解説を出し、英文の全体・お手本の再生・前の回との比較は出さない", () => {
-  const out = html(notes.PracticeNotes, { takeNo: 1, items, focus: items[0], onStart() {}, onReview() {} });
+test("練習前のメモ：固定の解説を出し、お手本の再生・前の回との比較は出さない", () => {
+  const out = html(notes.PracticeNotes, { takeNo: 1, items, focus: items[0], script: theme.script, onStart() {}, onReview() {} });
   for (const text of ["we need today", "正しい発音", "音のしくみ", "意識すること", "前の録音：need が"]) assert.ok(out.includes(text), text);
-  assert.ok(!out.includes(theme.script));
-  assert.doesNotMatch(out, /<audio|を再生|聴き比べ/);
+  assert.doesNotMatch(out, /<audio|を再生|聴き比べ|読み上げ/);
   assert.doesNotMatch(out, COMPARE);
+  // 1回しか提出していなければ、これまでの回の欄は出ない
+  assert.ok(!out.includes("これまでの回のメモ"));
+});
+
+test("これまでの回のメモ：直前より前の全部の回を、新しい順に、回ごとに並べる", () => {
+  const take = (attemptNo, feedback) => ({ id: `t${attemptNo}`, attemptNo, submittedAt: `2026-12-2${attemptNo}T10:00:00Z`, feedback, scores: { accuracy: 41 + attemptNo }, review: { rate: 60 + attemptNo } });
+  const improve = (targetText, extra) => ({ id: targetText, type: "IMPROVE", targetText, ...extra });
+  const rounds = earlierNotes(theme.script, [
+    // 古い形の記録：印・AI が書いた読み・区切りの違う語句
+    take(1, [improve("we need", { status: "continued", katakana: "［ウィニー］", finding: "need が聞き取れませんでした。" }), { id: "g", type: "GOOD", targetText: "the same destination" }]),
+    take(2, [improve("we need today")]),
+    take(3, undefined),
+    take(4, [improve("the same destination")]),
+  ]);
+  assert.deepEqual(rounds.map((round) => [round.no, round.items.length]), [[3, 0], [2, 1], [1, 1]]);
+  const out = html(notes.EarlierNotes, { rounds });
+  assert.ok(out.indexOf("3回目") < out.indexOf("2回目") && out.indexOf("2回目") < out.indexOf("1回目"));
+  // 同じ語句が2つの回に出ていても、それぞれの回にそのまま出す。読みは固定のもの
+  assert.equal(out.split('<strong lang="en-US">').length - 1, 2);
+  assert.ok(out.includes("この録音：need が聞き取れませんでした。"));
+  assert.ok(out.includes(rounds[1].items[0].guide.katakana) && !out.includes("ウィニー］"));
+  // 比較・集計・点数は出さない
+  assert.doesNotMatch(out, COMPARE);
+  assert.doesNotMatch(out, /改善|継続|直っ|また|回中|回とも|%|点|4[1-5]|6[1-4]/);
+  assert.deepEqual(earlierNotes(theme.script, [take(1, [])]), []);
+  assert.deepEqual(earlierNotes(theme.script, undefined), []);
+});
+
+test("例文の読み：全部の課題で全文に読みが付き、録音の結果で見た目が変わらない", () => {
+  for (const { script } of Object.values(THEME_BY_ID)) {
+    const phrases = scriptPhrases(script);
+    const out = html(notes.ScriptReading, { script });
+    assert.equal(out.split('class="script-reading-phrase"').length - 1, phrases.length);
+    const english = [...out.matchAll(/<span lang="en-US">([^<]*)<\/span>/g)].map((m) => m[1]).join(" ");
+    assert.equal(english.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&"), script.split(/\s+/).join(" "));
+    for (const phrase of phrases) assert.ok(out.includes(`<small lang="ja">${phrase.katakana}</small>`));
+  }
+  // 例文だけを受け取り、どの語句も同じ組み立て（評価の入る余地がない）
+  const reading = (props) => /<section class="script-reading">.*?<\/section>/s.exec(html(notes.PracticeNotes, { takeNo: 1, script: theme.script, onStart() {}, onReview() {}, ...props }))[0];
+  assert.equal(reading({ items }), reading({ items: [items[1]], earlier: [{ id: "x", no: 1, submittedAt: "", items }] }));
 });
 
 test("振り返りのメモ：以前の版が保存した「改善・継続」の印が残っていても出さない", () => {
@@ -44,8 +83,8 @@ test("振り返りのメモ：以前の版が保存した「改善・継続」�
 
 test("単語ごとの記録（英文の全体に印が付く画面）には、お手本の声を出すボタンがない", () => {
   const result = buildReview(theme.script, { transcript: "We may disagree", wordMarks: [] });
-  assert.doesNotMatch(html(review.MarkedScript, { script: theme.script, review: result, feedback: items }), /お手本/);
-  assert.doesNotMatch(html(review.CompareButtons, { phrase: "we need", player: {}, model: false }), /お手本/);
+  assert.doesNotMatch(html(review.MarkedScript, { script: theme.script, review: result, feedback: items }), /お手本|読み上げ/);
+  assert.doesNotMatch(html(review.CompareButtons, { phrase: "we need", player: {}, model: false }), /お手本|読み上げ/);
   assert.doesNotMatch(html(review.ReviewSummary, { review: result }), COMPARE);
 });
 
@@ -66,7 +105,7 @@ test("お手本が流れる画面（練習・録音）は評価を読まず、�
   const record = part("renderRecord = () => (", "renderAssessing = () => (");
   for (const screen of [listening, record]) {
     assert.ok(screen.length > 1000);
-    assert.doesNotMatch(screen, /latestAttempt|scores|targetText|GuideBody|is-good|is-improve/);
+    assert.doesNotMatch(screen, /latestAttempt|scores|targetText|GuideBody|is-good|is-improve|ScriptReading|EarlierNotes|katakana/);
   }
   assert.match(listening, /<p lang="en">\{theme\.script\}<\/p>/);
   assert.doesNotMatch(part("renderFeedback = () => {", "renderProgress = () => {"), /togglePlayback|startPlayback|seekTo/);
