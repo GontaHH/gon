@@ -2,8 +2,11 @@
 // お手本の音声（保存した課題の音声）は、ここにある部品からは流さない（README「画面の分け方」）。
 import { ArrowRight, Pause, Play, Target } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { scriptWords } from "../lib/align";
+import { scriptPhrases } from "../lib/pronunciation";
 import { shownComment } from "../lib/takes";
-import { GuideBody, SoundGuide } from "./guide";
+import { formatDateTime } from "../lib/utils";
+import { GuideBody, SoundGuide, resultLine } from "./guide";
 import { PhraseCompare } from "./review";
 
 const GROUPS = {
@@ -71,11 +74,82 @@ export function TakeSummary({ attempt }) {
   );
 }
 
+/** これまでの回のメモ。回ごとに、その回でそろえる語句だけを並べる。回どうしは比べない。 */
+export function EarlierNotes({ rounds }) {
+  return (
+    <section className="earlier-notes">
+      <header>
+        <h2>これまでの回のメモ</h2>
+        <p>それぞれの録音で、そろえる語句に出たものです。</p>
+      </header>
+      {rounds.map((round, index) => (
+        <details key={round.id} className="earlier-round" open={index < 3}>
+          <summary>
+            <strong>{round.no}回目</strong>
+            {!Number.isNaN(Date.parse(round.submittedAt)) && (
+              <time dateTime={round.submittedAt}>{formatDateTime(round.submittedAt)}</time>
+            )}
+          </summary>
+          {round.items.length === 0 ? (
+            <p className="note-empty">
+              この録音では、はっきり直したい語句は見つかりませんでした。
+            </p>
+          ) : (
+            <ul>
+              {round.items.map((item) => (
+                <li key={item.id}>
+                  <strong lang="en-US">{item.targetText}</strong>
+                  {item.guide && <span lang="ja">{item.guide.katakana}</span>}
+                  {resultLine(item, `この録音`) && <p>{resultLine(item, `この録音`)}</p>}
+                  {item.guide ? (
+                    <details className="earlier-guide">
+                      <summary>音のしくみを見る</summary>
+                      <SoundGuide guide={item.guide} />
+                    </details>
+                  ) : (
+                    item.observation && <p>{item.observation}</p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </details>
+      ))}
+    </section>
+  );
+}
+
+/**
+ * 例文の全文と、正しい発音のカタカナ。課題ごとに固定で、録音の結果は使わない。
+ * どの語句も同じ見た目にし、印や色で一部の語句を目立たせない（README「画面の分け方」）。
+ */
+export function ScriptReading({ script }) {
+  const words = scriptWords(script);
+  const phrases = scriptPhrases(script);
+  if (!phrases.length) return null;
+  return (
+    <section className="script-reading">
+      <header>
+        <h2>例文の読み</h2>
+        <p>全文を、下の読みを見ながらゆっくり声に出します。</p>
+      </header>
+      <p className="script-reading-text">
+        {phrases.map((phrase) => (
+          <span key={phrase.id} className="script-reading-phrase">
+            <span lang="en-US">{words.slice(phrase.start, phrase.end + 1).join(` `)}</span>
+            <small lang="ja">{phrase.katakana}</small>
+          </span>
+        ))}
+      </p>
+    </section>
+  );
+}
+
 /**
  * 2回目以降の練習で、お手本を聴く前に読むメモ。
- * 英文の全体とお手本の再生は出さない。読み終えたら、評価の付かない練習画面へ進む。
+ * お手本の再生は出さない。読み終えたら、評価も読みも付かない練習画面へ進む。
  */
-export function PracticeNotes({ takeNo, focus, items, onStart, onReview }) {
+export function PracticeNotes({ takeNo, focus, items, earlier = [], script, onStart, onReview }) {
   const improves = items.filter((item) => item.type === `IMPROVE`).slice(0, 3);
   const goods = items.filter((item) => item.type === `GOOD`).slice(0, 3);
   return (
@@ -107,6 +181,8 @@ export function PracticeNotes({ takeNo, focus, items, onStart, onReview }) {
           <NoteGroup kind="GOOD" items={goods} when="前の録音" />
         </details>
       )}
+      {earlier.length > 0 && <EarlierNotes rounds={earlier} />}
+      <ScriptReading script={script} />
       <div className="practice-notes-actions">
         <button type="button" className="practice-notes-start" onClick={onStart}>
           お手本を聴く画面へ <ArrowRight />

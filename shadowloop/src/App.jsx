@@ -107,7 +107,7 @@ import { withGuide } from "./lib/pronunciation";
 import { useToday } from "./lib/useToday";
 import { keepScreenOn } from "./lib/wakeLock";
 import { FOCUS_CATEGORY_LABELS } from "./lib/labels";
-import { savedFeedback } from "./lib/takes";
+import { earlierNotes, savedFeedback } from "./lib/takes";
 import {
   LEGACY_STORE_KEY,
   MAX_RECORDING_SECONDS,
@@ -227,8 +227,13 @@ export default function ShadowingApp() {
         ),
       [latestAttempt, theme.script],
     ),
-    showsPracticeNotes =
-      view === `practice` && practiceStep === `notes` && latestFeedback.length > 0,
+    earlierRounds = useMemo(
+      () => earlierNotes(theme.script, themeAttempts),
+      [themeAttempts, theme.script],
+    ),
+    hasNotes =
+      latestFeedback.length > 0 || earlierRounds.some((round) => round.items.length > 0),
+    showsPracticeNotes = view === `practice` && practiceStep === `notes` && hasNotes,
     // 評価が出ている画面では、お手本の音声を流さない
     showsEvaluation = view === `feedback` || showsPracticeNotes,
     attemptCount = store.progress[themeId]?.attempts.length ?? 0,
@@ -1545,7 +1550,7 @@ export default function ShadowingApp() {
                 <div>
                   <strong>AI音声・AI評価について</strong>
                   <p>
-                    お手本はen-USの端末音声、評価は学習用デモです。試験や能力証明には使用しません。
+                    お手本はAIで作った音声、評価はAIによる学習用の目安です。試験や能力証明には使用しません。
                   </p>
                 </div>
               </section>
@@ -1596,6 +1601,8 @@ export default function ShadowingApp() {
                 withGuide(theme.script, latestAttempt.nextFocus)
               }
               items={latestFeedback}
+              earlier={earlierRounds}
+              script={theme.script}
               onStart={() => {
                 (setPracticeStep(`listen`),
                   window.scrollTo({ top: 0, behavior: `auto` }));
@@ -1613,7 +1620,7 @@ export default function ShadowingApp() {
         <>
           <div className="practice-layout">
             <main className="practice-main">
-              {latestFeedback.length > 0 && (
+              {hasNotes && (
                 <button
                   type="button"
                   className="practice-notes-back"

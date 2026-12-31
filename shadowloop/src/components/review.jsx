@@ -93,7 +93,7 @@ export function useSegmentPlayer() {
 }
 
 /**
- * 聴き比べのボタン列。「お手本」は語句だけの端末の読み上げで、課題のお手本音声ではない。
+ * 聴き比べのボタン列。「読み上げ」は語句だけを端末が読む声で、課題のお手本音声ではない。
  * 「前回の自分」は録音を流すだけで、前の回との比較や採点はしない。
  */
 export function CompareButtons({
@@ -119,7 +119,7 @@ export function CompareButtons({
       {model && (
         <button type="button" onClick={() => speakText(phrase, speech)}>
           <Volume2 />
-          お手本
+          読み上げ
         </button>
       )}
       <button
