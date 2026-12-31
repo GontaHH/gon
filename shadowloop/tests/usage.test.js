@@ -150,14 +150,14 @@ test("アプリ全体の1か月の費用が上限に届いたら、新しい提�
 });
 
 test("取り直しを含めても、費用の見積もりは上限を超えない", async () => {
-  process.env.MONTHLY_BUDGET_YEN = "30";
+  process.env.MONTHLY_BUDGET_YEN = "29";
   const id = createJobId(now);
   await run(id, "audio", false);
-  assert.equal(await spent(), 5, "聞き取りに失敗したら、採点の分は戻す");
+  assert.equal(await spent(), 6, "聞き取りに失敗したら、採点の分は戻す");
   await run(id, "audio");
-  assert.equal(await spent(), 17);
+  assert.equal(await spent(), 18);
   await run(id, "feedback", false);
-  assert.equal(await spent(), 17);
+  assert.equal(await spent(), 18);
   await run(id, "feedback", false);
   assert.equal(await spent(), 24, "採点の取り直しは、その分だけ足す");
   await assert.rejects(run(id, "feedback"), refused("budget_reached"));

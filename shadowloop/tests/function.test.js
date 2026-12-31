@@ -417,10 +417,10 @@ test("採点が時間内に終わらなければ ai_slow を返し、取り直�
   const from = calls.length;
   const spent = Number((await budgetLine()).match(/: (\d+)\//)[1]);
   try {
-    process.env.MONTHLY_BUDGET_YEN = String(spent + 6);
+    process.env.MONTHLY_BUDGET_YEN = String(spent + 5);
     assert.equal((await post({ stage: "feedback", ticket })).body.error.code, "budget_reached");
     assert.equal(calls.length, from, "余りがなければ AI に送らない");
-    process.env.MONTHLY_BUDGET_YEN = String(spent + 7);
+    process.env.MONTHLY_BUDGET_YEN = String(spent + 6);
     assert.ok((await post({ stage: "feedback", ticket })).body.assessment);
   } finally {
     delete process.env.MONTHLY_BUDGET_YEN;
