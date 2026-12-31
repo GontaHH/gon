@@ -104,7 +104,7 @@ export function EarlierNotes({ rounds }) {
                   {item.guide ? (
                     <details className="earlier-guide">
                       <summary>音のしくみを見る</summary>
-                      <SoundGuide guide={item.guide} />
+                      <SoundGuide guide={item.guide} kana={false} />
                     </details>
                   ) : (
                     item.observation && <p>{item.observation}</p>

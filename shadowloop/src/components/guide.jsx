@@ -1,11 +1,16 @@
 // 正しい発音・音のしくみ・意識すること（語句ごとに固定）の表示。振り返りと練習画面で使う。
 import { SOUND_FEATURE_LABELS } from "../lib/labels";
 
-export function SoundGuide({ guide }) {
+/** kana={false}：すぐ上に読みを出しているときは、読みをくり返さない。 */
+export function SoundGuide({ guide, kana = true }) {
   return (
     <dl className="sound-guide">
-      <dt>正しい発音</dt>
-      <dd className="sound-guide-kana">{guide.katakana}</dd>
+      {kana && (
+        <>
+          <dt>正しい発音</dt>
+          <dd className="sound-guide-kana">{guide.katakana}</dd>
+        </>
+      )}
       <dt>音のしくみ</dt>
       <dd>
         <ul>
